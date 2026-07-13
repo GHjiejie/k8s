@@ -1,0 +1,48 @@
+SHELL := /bin/bash
+
+.PHONY: build test lint install-gateway-api install-higress deploy verify port-forward console-forward uninstall uninstall-gateway-api
+
+build:
+	$(MAKE) -C backend-service build
+	$(MAKE) -C dashboard-ui build
+
+test:
+	$(MAKE) -C backend-service test
+	$(MAKE) -C dashboard-ui test
+
+lint:
+	$(MAKE) -C backend-service lint
+	$(MAKE) -C dashboard-ui lint
+	$(MAKE) -C higress lint
+
+install-gateway-api:
+	$(MAKE) -C higress install-gateway-api
+
+install-higress:
+	$(MAKE) -C higress install-higress
+
+deploy:
+	$(MAKE) -C backend-service deploy
+	$(MAKE) -C dashboard-ui deploy
+	$(MAKE) -C higress deploy
+
+verify:
+	$(MAKE) -C backend-service verify
+	$(MAKE) -C dashboard-ui verify
+	$(MAKE) -C higress verify
+	curl -fsS http://localhost:8080/ | grep -q 'Higress Gateway Demo'
+	curl -fsS http://localhost:8080/api/message | grep -q '"service":"backend-service"'
+
+port-forward:
+	$(MAKE) -C higress port-forward
+
+console-forward:
+	$(MAKE) -C higress console-forward
+
+uninstall:
+	$(MAKE) -C higress uninstall
+	$(MAKE) -C dashboard-ui uninstall
+	$(MAKE) -C backend-service uninstall
+
+uninstall-gateway-api:
+	$(MAKE) -C higress uninstall-gateway-api
