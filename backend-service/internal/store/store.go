@@ -3,7 +3,10 @@ package store
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"regexp"
+	"strings"
 	"sync"
+	"time"
 )
 
 type Product struct {
@@ -34,6 +37,34 @@ type CartView struct {
 	TotalCents int        `json:"totalCents"`
 }
 
+type CheckoutInput struct {
+	Recipient     string `json:"recipient"`
+	Mobile        string `json:"mobile"`
+	Address       string `json:"address"`
+	PaymentMethod string `json:"paymentMethod"`
+}
+
+type OrderLine struct {
+	ProductID      string `json:"productId"`
+	Name           string `json:"name"`
+	Package        string `json:"package"`
+	Quantity       int    `json:"quantity"`
+	UnitPriceCents int    `json:"unitPriceCents"`
+	LineTotalCents int    `json:"lineTotalCents"`
+}
+
+type Order struct {
+	OrderNumber   string      `json:"orderNumber"`
+	Items         []OrderLine `json:"items"`
+	TotalCents    int         `json:"totalCents"`
+	Recipient     string      `json:"recipient"`
+	Mobile        string      `json:"mobile"`
+	Address       string      `json:"address"`
+	PaymentMethod string      `json:"paymentMethod"`
+	Status        string      `json:"status"`
+	CreatedAt     time.Time   `json:"createdAt"`
+}
+
 type DomainError struct {
 	Code    string         `json:"code"`
 	Message string         `json:"message"`
@@ -48,11 +79,13 @@ type Store struct {
 	mu       sync.RWMutex
 	products []Product
 	carts    map[string]*cart
+	orders   map[string]Order
 }
 
 type cart struct {
-	id    string
-	items map[string]int
+	id        string
+	items     map[string]int
+	updatedAt time.Time
 }
 
 func New() *Store {
@@ -79,7 +112,8 @@ func New() *Store {
 			{ID: "kiwi", Name: "猕猴桃", CategoryID: "seasonal", CategoryName: "时令精选", Package: "6个/盒", PriceCents: 2690, Stock: 8, Illustration: "🥝"},
 			{ID: "cherry", Name: "车厘子", CategoryID: "seasonal", CategoryName: "时令精选", Package: "500g/盒", PriceCents: 6990, Stock: 3, Illustration: "🍒"},
 		},
-		carts: make(map[string]*cart),
+		carts:  make(map[string]*cart),
+		orders: make(map[string]Order),
 	}
 }
 
@@ -156,6 +190,78 @@ func (s *Store) SetCartItem(cartID, productID string, quantity int) (CartView, e
 	return s.cartView(c), nil
 }
 
+var mobilePattern = regexp.MustCompile(`^1[3-9][0-9]{9}$`)
+
+func (s *Store) Checkout(cartID string, input CheckoutInput) (Order, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	c, ok := s.carts[cartID]
+	if !ok {
+		return Order{}, &DomainError{Code: "CART_NOT_FOUND", Message: "购物车不存在或已过期"}
+	}
+	if len(c.items) == 0 {
+		return Order{}, &DomainError{Code: "CART_EMPTY", Message: "购物车为空"}
+	}
+
+	input.Recipient = strings.TrimSpace(input.Recipient)
+	input.Mobile = strings.TrimSpace(input.Mobile)
+	input.Address = strings.TrimSpace(input.Address)
+	validPayment := input.PaymentMethod == "wechat" || input.PaymentMethod == "alipay" || input.PaymentMethod == "bank_card"
+	if input.Recipient == "" || !mobilePattern.MatchString(input.Mobile) || input.Address == "" || !validPayment {
+		return Order{}, &DomainError{Code: "INVALID_CHECKOUT", Message: "请填写有效的收货信息和支付方式"}
+	}
+
+	orderNumber := newID("order")
+	for {
+		if _, exists := s.orders[orderNumber]; !exists {
+			break
+		}
+		orderNumber = newID("order")
+	}
+	order := Order{
+		OrderNumber:   orderNumber,
+		Items:         []OrderLine{},
+		Recipient:     input.Recipient,
+		Mobile:        input.Mobile,
+		Address:       input.Address,
+		PaymentMethod: input.PaymentMethod,
+		Status:        "paid",
+		CreatedAt:     time.Now().UTC(),
+	}
+	for _, product := range s.products {
+		quantity, selected := c.items[product.ID]
+		if !selected {
+			continue
+		}
+		if quantity > product.Stock {
+			return Order{}, &DomainError{
+				Code:    "INSUFFICIENT_STOCK",
+				Message: product.Name + "库存不足",
+				Details: map[string]any{"productId": product.ID, "available": product.Stock},
+			}
+		}
+		line := OrderLine{
+			ProductID:      product.ID,
+			Name:           product.Name,
+			Package:        product.Package,
+			Quantity:       quantity,
+			UnitPriceCents: product.PriceCents,
+			LineTotalCents: product.PriceCents * quantity,
+		}
+		order.Items = append(order.Items, line)
+		order.TotalCents += line.LineTotalCents
+	}
+	for productID, quantity := range c.items {
+		product, _ := s.productLocked(productID)
+		product.Stock -= quantity
+	}
+	s.orders[order.OrderNumber] = order
+	c.items = make(map[string]int)
+	c.updatedAt = time.Now().UTC()
+	return order, nil
+}
+
 func (s *Store) product(id string) (Product, bool) {
 	for _, product := range s.products {
 		if product.ID == id {
@@ -163,6 +269,15 @@ func (s *Store) product(id string) (Product, bool) {
 		}
 	}
 	return Product{}, false
+}
+
+func (s *Store) productLocked(id string) (*Product, bool) {
+	for i := range s.products {
+		if s.products[i].ID == id {
+			return &s.products[i], true
+		}
+	}
+	return nil, false
 }
 
 func (s *Store) cartView(c *cart) CartView {
@@ -197,9 +312,13 @@ func cartNotFoundError(id string) *DomainError {
 }
 
 func newCartID() string {
+	return newID("cart")
+}
+
+func newID(prefix string) string {
 	bytes := make([]byte, 12)
 	if _, err := rand.Read(bytes); err != nil {
-		panic("generate cart ID: " + err.Error())
+		panic("generate ID: " + err.Error())
 	}
-	return "cart_" + hex.EncodeToString(bytes)
+	return prefix + "_" + hex.EncodeToString(bytes)
 }
