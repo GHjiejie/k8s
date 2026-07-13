@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createCart, loadCart, loadProducts, setCartItem } from './api.js'
 import { DEFAULT_FILTERS, applyProductFilters, formatCents, validatePriceRange } from './catalog.js'
 import ProductFilters from './components/ProductFilters.jsx'
@@ -15,6 +15,7 @@ export default function App() {
   const [retryCounter, setRetryCounter] = useState(0)
   const [message, setMessage] = useState('')
   const [pendingProduct, setPendingProduct] = useState('')
+  const initializationRef = useRef(null)
 
   const retry = useCallback(() => {
     setMessage('')
@@ -23,46 +24,60 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    const controller = new AbortController()
-    let active = true
+    const initialization = {
+      active: true,
+      controller: new AbortController(),
+    }
+    initializationRef.current = initialization
+
+    const isCurrent = () => initialization.active && initializationRef.current === initialization
+    const ensureCurrent = () => {
+      if (!isCurrent()) throw new DOMException('Initialization was superseded', 'AbortError')
+    }
 
     const createAndSaveCart = async () => {
       const created = await createCart()
+      ensureCurrent()
       localStorage.setItem(CART_STORAGE_KEY, created.cartId)
       return created
     }
 
     const recoverMissingCart = async (error) => {
+      ensureCurrent()
       if (error.code !== 'CART_NOT_FOUND') throw error
       localStorage.removeItem(CART_STORAGE_KEY)
       const created = await createAndSaveCart()
-      if (active) setMessage('之前的购物车已过期，请重新选择商品')
+      ensureCurrent()
+      setMessage('之前的购物车已过期，请重新选择商品')
       return created
     }
 
     const initialize = async () => {
       try {
+        ensureCurrent()
         const saved = localStorage.getItem(CART_STORAGE_KEY)
         const [catalog, activeCart] = await Promise.all([
-          loadProducts(controller.signal),
+          loadProducts(initialization.controller.signal),
           saved ? loadCart(saved).catch(recoverMissingCart) : createAndSaveCart(),
         ])
-        if (!active) return
+        ensureCurrent()
         setProducts(catalog)
         setCartId(activeCart.cartId)
         setCart(activeCart)
         setLoadStatus('success')
       } catch (error) {
-        if (!active || error.name === 'AbortError') return
+        if (!isCurrent() || error.name === 'AbortError') return
         setMessage(error.message)
         setLoadStatus('error')
       }
     }
 
-    initialize()
+    Promise.resolve().then(() => {
+      if (isCurrent()) initialize()
+    })
     return () => {
-      active = false
-      controller.abort()
+      initialization.active = false
+      initialization.controller.abort()
     }
   }, [retryCounter])
 
@@ -123,6 +138,7 @@ export default function App() {
             {message && <p role="status">{message}</p>}
             <ProductGrid
               products={visibleProducts}
+              pending={Boolean(pendingProduct)}
               pendingProductId={pendingProduct}
               onAdd={addProduct}
               onClear={clearFilters}

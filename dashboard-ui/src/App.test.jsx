@@ -1,5 +1,6 @@
+import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App.jsx'
 
@@ -61,6 +62,16 @@ function memoryStorage() {
   }
 }
 
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((onResolve, onReject) => {
+    resolve = onResolve
+    reject = onReject
+  })
+  return { promise, resolve, reject }
+}
+
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage())
 })
@@ -111,6 +122,29 @@ describe('App catalog', () => {
     expect(screen.getByRole('heading', { name: '芒果' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '香蕉' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '红富士' })).not.toBeInTheDocument()
+  })
+
+  it('applies price bounds and changes rendered card order', async () => {
+    vi.stubGlobal('fetch', successfulStoreFetch())
+    const user = userEvent.setup()
+
+    render(<App />)
+    await screen.findByRole('heading', { name: '今日鲜果' })
+
+    await user.type(screen.getByLabelText('最低价'), '15')
+    await user.type(screen.getByLabelText('最高价'), '25')
+    expect(screen.getByRole('heading', { name: '红富士' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '香蕉' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '芒果' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '清空筛选' }))
+    const productGrid = screen.getByLabelText('水果商品列表')
+    await user.selectOptions(screen.getByLabelText('价格排序'), 'price-asc')
+    expect(within(productGrid).getAllByRole('heading').map((heading) => heading.textContent))
+      .toEqual(['香蕉', '红富士', '芒果'])
+    await user.selectOptions(screen.getByLabelText('价格排序'), 'price-desc')
+    expect(within(productGrid).getAllByRole('heading').map((heading) => heading.textContent))
+      .toEqual(['芒果', '红富士', '香蕉'])
   })
 
   it('shows an empty result and clears every active filter', async () => {
@@ -170,6 +204,94 @@ describe('App catalog', () => {
     expect(productAttempts).toBe(2)
   })
 
+  it('starts one active initialization when rendered under StrictMode', async () => {
+    const productsRequest = deferred()
+    const cartRequest = deferred()
+    const fetchMock = vi.fn((url, options = {}) => {
+      if (url === '/api/products') return productsRequest.promise
+      if (url === '/api/carts' && options.method === 'POST') return cartRequest.promise
+      throw new Error(`Unexpected request: ${options.method || 'GET'} ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<StrictMode><App /></StrictMode>)
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([url]) => url === '/api/products')).toHaveLength(1)
+      expect(fetchMock.mock.calls.filter(([url]) => url === '/api/carts')).toHaveLength(1)
+    })
+    productsRequest.resolve(jsonResponse(products))
+    cartRequest.resolve(jsonResponse(emptyCart))
+
+    expect(await screen.findByRole('heading', { name: '今日鲜果' })).toBeInTheDocument()
+    expect(localStorage.getItem('fruit-store-cart-id')).toBe('cart_new')
+  })
+
+  it('does not let a stale cart creation overwrite a retried initialization', async () => {
+    const staleCartRequest = deferred()
+    const staleBodyRead = deferred()
+    const updatedCart = {
+      cartId: 'cart_current',
+      items: [{
+        productId: 'mango',
+        name: '芒果',
+        package: '1kg/袋',
+        illustration: '🥭',
+        quantity: 1,
+        availableStock: 2,
+        unitPriceCents: 2990,
+        lineTotalCents: 2990,
+      }],
+      totalCents: 2990,
+    }
+    let productAttempts = 0
+    let cartAttempts = 0
+    const fetchMock = vi.fn((url, options = {}) => {
+      if (url === '/api/products') {
+        productAttempts += 1
+        return productAttempts === 1
+          ? Promise.reject(new TypeError('Failed to fetch'))
+          : Promise.resolve(jsonResponse(products))
+      }
+      if (url === '/api/carts' && options.method === 'POST') {
+        cartAttempts += 1
+        return cartAttempts === 1
+          ? staleCartRequest.promise
+          : Promise.resolve(jsonResponse({ ...emptyCart, cartId: 'cart_current' }))
+      }
+      if (url === '/api/cart/items/mango' && options.method === 'PUT') {
+        return Promise.resolve(jsonResponse(updatedCart))
+      }
+      throw new Error(`Unexpected request: ${options.method || 'GET'} ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+
+    render(<App />)
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', { name: '重新加载' }))
+    await screen.findByRole('heading', { name: '今日鲜果' })
+    expect(localStorage.getItem('fruit-store-cart-id')).toBe('cart_current')
+
+    await act(async () => {
+      staleCartRequest.resolve({
+        ok: true,
+        status: 200,
+        json: async () => {
+          staleBodyRead.resolve()
+          return { ...emptyCart, cartId: 'cart_stale' }
+        },
+      })
+      await staleBodyRead.promise
+    })
+    expect(localStorage.getItem('fruit-store-cart-id')).toBe('cart_current')
+
+    await user.click(screen.getByRole('button', { name: '加入购物车：芒果' }))
+    expect(fetchMock).toHaveBeenCalledWith('/api/cart/items/mango', expect.objectContaining({
+      headers: expect.objectContaining({ 'X-Cart-ID': 'cart_current' }),
+    }))
+  })
+
   it('restores a saved cart and adds one to the existing quantity', async () => {
     const savedCart = {
       cartId: 'cart_saved',
@@ -212,6 +334,43 @@ describe('App catalog', () => {
       headers: expect.objectContaining({ 'X-Cart-ID': 'cart_saved' }),
       method: 'PUT',
     }))
+  })
+
+  it('disables every add action while a serialized mutation is pending', async () => {
+    const mutationRequest = deferred()
+    const fetchMock = vi.fn((url, options = {}) => {
+      if (url === '/api/products') return Promise.resolve(jsonResponse(products))
+      if (url === '/api/carts' && options.method === 'POST') return Promise.resolve(jsonResponse(emptyCart))
+      if (url === '/api/cart/items/mango' && options.method === 'PUT') return mutationRequest.promise
+      throw new Error(`Unexpected request: ${options.method || 'GET'} ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+
+    render(<App />)
+    await screen.findByRole('heading', { name: '今日鲜果' })
+    await user.click(screen.getByRole('button', { name: '加入购物车：芒果' }))
+
+    expect(screen.getByRole('button', { name: '加入购物车：芒果' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '加入购物车：红富士' })).toBeDisabled()
+    expect(fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/cart/items/'))).toHaveLength(1)
+
+    mutationRequest.resolve(jsonResponse({
+      cartId: 'cart_new',
+      items: [{
+        productId: 'mango',
+        name: '芒果',
+        package: '1kg/袋',
+        illustration: '🥭',
+        quantity: 1,
+        availableStock: 2,
+        unitPriceCents: 2990,
+        lineTotalCents: 2990,
+      }],
+      totalCents: 2990,
+    }))
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '加入购物车：红富士' })).toBeEnabled())
   })
 
   it('replaces an expired saved cart and explains the recovery', async () => {

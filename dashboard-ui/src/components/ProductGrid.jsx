@@ -1,6 +1,6 @@
 import { formatCents } from '../catalog.js'
 
-export default function ProductGrid({ products, pendingProductId, onAdd, onClear }) {
+export default function ProductGrid({ products, pending, pendingProductId, onAdd, onClear }) {
   if (products.length === 0) {
     return (
       <div role="status">
@@ -14,7 +14,7 @@ export default function ProductGrid({ products, pendingProductId, onAdd, onClear
     <div className="product-grid" aria-label="水果商品列表">
       {products.map((product) => {
         const soldOut = product.stock === 0
-        const pending = pendingProductId === product.id
+        const productPending = pendingProductId === product.id
         return (
           <article key={product.id}>
             <span aria-hidden="true">{product.illustration}</span>
@@ -29,7 +29,7 @@ export default function ProductGrid({ products, pendingProductId, onAdd, onClear
               aria-label={soldOut ? `${product.name}已售罄` : `加入购物车：${product.name}`}
               onClick={() => onAdd(product)}
             >
-              {soldOut ? '已售罄' : pending ? '添加中…' : '加入果篮'}
+              {soldOut ? '已售罄' : productPending ? '添加中…' : '加入果篮'}
             </button>
           </article>
         )
