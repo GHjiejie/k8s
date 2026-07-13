@@ -1,6 +1,8 @@
-# Local Higress Gateway Demo
+# Local Higress Fruit Store
 
-This repository deploys a React dashboard and Go backend through Higress Gateway API on the local OrbStack Kubernetes cluster.
+This repository deploys a React fruit store and Go backend through Higress Gateway API on the local OrbStack Kubernetes cluster. The store offers 20 fruits and five filter dimensions: keyword, category, price range, in-stock availability, and price order.
+
+The backend is authoritative for the catalog, stock, carts, and orders. The browser persists only the opaque cart ID in `localStorage`; cart and order payloads are not persisted client-side. Backend state is in memory, so restarting the backend resets stock, carts, and orders. Checkout supports WeChat Pay, Alipay, and bank card, but all three payment flows are simulated and do not contact a payment provider.
 
 ## Prerequisites
 
@@ -35,7 +37,7 @@ This installs Gateway API v1.5.1 and Higress 2.2.3 with Console into `higress-sy
 make deploy
 ```
 
-The application Deployments, Services, and HTTPRoutes are installed in `default`. The Gateway remains in `higress-system`.
+The application Deployments, Services, and HTTPRoutes are installed in `default`. The existing Higress release and Gateway remain in `higress-system`.
 
 Each application deploy restarts and waits for its Deployment, so a newly rebuilt local `:dev` image is loaded even though its image tag is unchanged.
 
@@ -47,13 +49,15 @@ Keep this running in terminal 1:
 make port-forward
 ```
 
-Open http://localhost:8080. The page must display `Hello through Higress` from `backend-service`.
+Open the fruit store at http://localhost:8080.
 
-In terminal 2, verify the cluster and HTTP path:
+In terminal 2, verify the rollouts, Gateway/HTTPRoute conditions, store HTML, and public API purchase flow:
 
 ```bash
 make verify
 ```
+
+`make verify` creates a cart through the public Higress `/api` route, buys two Red Fuji apples with simulated WeChat Pay, checks the paid order total, and confirms that checkout emptied the cart. It changes the in-memory demo state by completing that purchase, so repeated runs consume two Red Fuji units each; `make deploy` restarts the backend and resets the demo state.
 
 To open Higress Console, keep this running in another terminal:
 
@@ -61,7 +65,18 @@ To open Higress Console, keep this running in another terminal:
 make console-forward
 ```
 
-Open http://localhost:8081.
+Open Higress Console at http://localhost:8081.
+
+## Browser acceptance
+
+Test once at desktop width and once at a viewport no wider than 560px:
+
+1. Filter the catalog, add an in-stock fruit, and change its cart quantity.
+2. Open checkout, enter the recipient, 11-digit mobile number, and address, select a simulated payment method, and confirm payment.
+3. Confirm the success dialog contains the order number, time, line items, total, payment method, and delivery details; then continue shopping.
+4. Confirm the cart is empty and the purchased fruit has lower stock. Also inspect the sold-out and low-stock states.
+
+Desktop uses three columns for filters, products, and cart. Mobile uses a bottom cart drawer. At both sizes, confirm dialogs work from the keyboard, focus returns to the control that opened them, the page has no horizontal overflow, the browser console/network log has no errors, and no external image requests are made.
 
 ## Troubleshooting
 

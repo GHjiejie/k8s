@@ -32,8 +32,8 @@ verify:
 	$(MAKE) -C backend-service verify
 	$(MAKE) -C dashboard-ui verify
 	$(MAKE) -C higress verify
-	curl -fsS http://localhost:8080/ | grep -q 'Higress Gateway Demo'
-	curl -fsS http://localhost:8080/api/message | grep -q '"service":"backend-service"'
+	curl -fsS http://localhost:8080/ | grep -q '鲜果小铺'
+	bash tests/store-api-e2e.sh
 
 port-forward:
 	$(MAKE) -C higress port-forward
