@@ -27,7 +27,10 @@ export default function App() {
   const mountedRef = useRef(true)
   const pendingProductRef = useRef('')
   const checkoutPendingRef = useRef(false)
+  const mainRef = useRef(null)
+  const retryButtonRef = useRef(null)
   const mobileCartLauncherRef = useRef(null)
+  const checkoutRestoreFocusRef = useRef(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -51,8 +54,19 @@ export default function App() {
   const recoverMissingCart = useCallback(async (error, isCurrent = () => mountedRef.current) => {
     if (error.code !== 'CART_NOT_FOUND') throw error
     if (!isCurrent()) throw new DOMException('Cart recovery was superseded', 'AbortError')
-    if (isCurrent()) localStorage.removeItem(CART_STORAGE_KEY)
-    const created = await createAndSaveCart(isCurrent)
+    localStorage.removeItem(CART_STORAGE_KEY)
+    setCartId('')
+    setCart(null)
+    let created
+    try {
+      created = await createAndSaveCart(isCurrent)
+    } catch (recoveryError) {
+      if (isCurrent()) {
+        setMessage(recoveryError.message)
+        setLoadStatus('error')
+      }
+      throw recoveryError
+    }
     if (isCurrent()) {
       setCartId(created.cartId)
       setCart(created)
@@ -131,7 +145,11 @@ export default function App() {
     } catch (error) {
       if (!mountedRef.current) return
       if (error.code === 'CART_NOT_FOUND') {
-        await recoverMissingCart(error)
+        try {
+          await recoverMissingCart(error)
+        } catch {
+          // Recovery owns the retryable error state; do not reject the event handler.
+        }
       } else if (error.code === 'INSUFFICIENT_STOCK') {
         setMessage(error.message)
         try {
@@ -163,7 +181,6 @@ export default function App() {
     try {
       const paidOrder = await checkoutCart(cartId, fields)
       if (!mountedRef.current) return
-      mobileCartLauncherRef.current?.focus()
       setCheckoutOpen(false)
       setOrder(paidOrder)
       setCart({ cartId, items: [], totalCents: 0 })
@@ -201,6 +218,10 @@ export default function App() {
   const visibleProducts = applyProductFilters(products, filters)
   const rangeError = validatePriceRange(filters.minPrice, filters.maxPrice)
   const itemCount = cart?.items.reduce((total, item) => total + item.quantity, 0) || 0
+  const fallbackFocusTarget = useCallback(
+    () => mainRef.current || retryButtonRef.current || mobileCartLauncherRef.current,
+    [],
+  )
 
   return (
     <>
@@ -213,13 +234,13 @@ export default function App() {
       {loadStatus === 'error' && (
         <div role="alert">
           <p>{message}</p>
-          <button type="button" onClick={retry}>重新加载</button>
+          <button ref={retryButtonRef} type="button" onClick={retry}>重新加载</button>
         </div>
       )}
 
       {loadStatus === 'success' && (
         <>
-          <main className="store-layout">
+          <main ref={mainRef} className="store-layout" tabIndex={-1}>
             <ProductFilters
               categories={categories}
               filters={filters}
@@ -246,6 +267,9 @@ export default function App() {
               mobileOpen={mobileCartOpen}
               onReplace={replaceQuantity}
               onCheckout={() => {
+                checkoutRestoreFocusRef.current = mobileCartOpen
+                  ? mobileCartLauncherRef.current
+                  : document.activeElement
                 setMobileCartOpen(false)
                 setCheckoutOpen(true)
               }}
@@ -272,10 +296,19 @@ export default function App() {
           pending={checkoutPending}
           onClose={closeCheckout}
           onSubmit={submitCheckout}
+          restoreFocusTarget={checkoutRestoreFocusRef.current}
+          fallbackFocusTarget={fallbackFocusTarget}
         />
       )}
 
-      {order && <OrderSuccessDialog order={order} onClose={closeOrder} />}
+      {order && (
+        <OrderSuccessDialog
+          order={order}
+          onClose={closeOrder}
+          restoreFocusTarget={checkoutRestoreFocusRef.current}
+          fallbackFocusTarget={fallbackFocusTarget}
+        />
+      )}
     </>
   )
 }

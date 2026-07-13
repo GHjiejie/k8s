@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import { formatCents } from '../catalog.js'
+import useDialogFocus from './useDialogFocus.js'
 
 const PAYMENT_LABELS = {
   wechat: '微信支付',
@@ -7,27 +8,49 @@ const PAYMENT_LABELS = {
   bank_card: '银行卡',
 }
 
-export default function OrderSuccessDialog({ order, onClose }) {
-  const continueRef = useRef(null)
+const STATUS_LABELS = {
+  paid: '支付成功',
+  pending: '等待支付',
+  processing: '支付处理中',
+  failed: '支付失败',
+}
 
-  useEffect(() => {
-    const opener = document.activeElement
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', handleKeyDown)
-    continueRef.current?.focus()
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown)
-      opener?.focus()
-    }
-  }, [onClose])
+function formatCreatedAt(createdAt) {
+  if (!createdAt) return ''
+  const date = new Date(createdAt)
+  if (Number.isNaN(date.getTime())) return createdAt
+  return new Intl.DateTimeFormat('zh-CN', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Asia/Shanghai',
+  }).format(date)
+}
+
+export default function OrderSuccessDialog({
+  order,
+  onClose,
+  restoreFocusTarget,
+  fallbackFocusTarget,
+}) {
+  const dialogRef = useRef(null)
+  const continueRef = useRef(null)
+  const statusLabel = STATUS_LABELS[order.status] || `订单状态：${order.status || '未知'}`
+  const createdAt = formatCreatedAt(order.createdAt)
+
+  useDialogFocus({
+    dialogRef,
+    initialFocusRef: continueRef,
+    onClose,
+    restoreFocusTarget,
+    fallbackFocusTarget,
+  })
 
   return (
     <div className="dialog-backdrop">
-      <section role="dialog" aria-modal="true" aria-labelledby="success-heading" className="dialog-card">
-        <h2 id="success-heading">支付成功</h2>
+      <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="success-heading" className="dialog-card">
+        <h2 id="success-heading">{statusLabel}</h2>
         <p>{order.orderNumber}</p>
+        {createdAt && <p>下单时间 {createdAt}</p>}
         <ul>
           {order.items.map((item) => (
             <li key={item.productId}>

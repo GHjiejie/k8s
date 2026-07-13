@@ -1,26 +1,30 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { formatCents } from '../catalog.js'
+import useDialogFocus from './useDialogFocus.js'
 
-export default function CheckoutDialog({ totalCents, pending, onClose, onSubmit }) {
+export default function CheckoutDialog({
+  totalCents,
+  pending,
+  onClose,
+  onSubmit,
+  restoreFocusTarget,
+  fallbackFocusTarget,
+}) {
   const [recipient, setRecipient] = useState('')
   const [mobile, setMobile] = useState('')
   const [address, setAddress] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('')
   const [error, setError] = useState('')
+  const dialogRef = useRef(null)
   const recipientRef = useRef(null)
 
-  useEffect(() => {
-    const opener = document.activeElement
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', handleKeyDown)
-    recipientRef.current?.focus()
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown)
-      opener?.focus()
-    }
-  }, [onClose])
+  useDialogFocus({
+    dialogRef,
+    initialFocusRef: recipientRef,
+    onClose,
+    restoreFocusTarget,
+    fallbackFocusTarget,
+  })
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -49,7 +53,7 @@ export default function CheckoutDialog({ totalCents, pending, onClose, onSubmit 
 
   return (
     <div className="dialog-backdrop">
-      <section role="dialog" aria-modal="true" aria-labelledby="checkout-heading" className="dialog-card">
+      <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="checkout-heading" className="dialog-card">
         <h2 id="checkout-heading">确认订单</h2>
         <button type="button" aria-label="关闭结算" onClick={onClose}>×</button>
         <form onSubmit={handleSubmit}>

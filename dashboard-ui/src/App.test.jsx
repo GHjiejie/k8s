@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App.jsx'
+import OrderSuccessDialog from './components/OrderSuccessDialog.jsx'
 
 const products = [
   {
@@ -502,7 +503,26 @@ describe('App catalog', () => {
 
 describe('App cart and checkout', () => {
   it('updates an authoritative cart and presents the immutable paid order', async () => {
-    const fetchMock = statefulStoreFetch()
+    const fetchMock = statefulStoreFetch({
+      checkoutResponse: {
+        orderNumber: 'order_1001',
+        items: [{
+          productId: 'mango-premium',
+          name: '金煌芒果礼盒',
+          package: '2kg/盒',
+          quantity: 1,
+          unitPriceCents: 6990,
+          lineTotalCents: 6990,
+        }],
+        totalCents: 6990,
+        recipient: '张三',
+        mobile: '13800138000',
+        address: '上海市浦东新区示例路 1 号',
+        paymentMethod: 'wechat',
+        status: 'paid',
+        createdAt: '2026-07-14T08:00:00Z',
+      },
+    })
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
 
@@ -530,15 +550,19 @@ describe('App cart and checkout', () => {
     expect(within(success).getByRole('heading', { name: '支付成功' })).toBeInTheDocument()
     expect(within(success).getByRole('button', { name: '继续选购' })).toHaveFocus()
     expect(within(success).getByText('order_1001')).toBeInTheDocument()
-    expect(within(success).getByText('芒果')).toBeInTheDocument()
-    expect(within(success).getByText('2 份')).toBeInTheDocument()
-    expect(within(success).getByText('支付金额 ¥59.80')).toBeInTheDocument()
+    expect(within(success).getByText('金煌芒果礼盒')).toBeInTheDocument()
+    expect(within(success).getByText('2kg/盒')).toBeInTheDocument()
+    expect(within(success).getByText('1 份')).toBeInTheDocument()
+    expect(within(success).getByText('¥69.90 / 份')).toBeInTheDocument()
+    expect(within(success).getByText('小计 ¥69.90')).toBeInTheDocument()
+    expect(within(success).getByText('支付金额 ¥69.90')).toBeInTheDocument()
+    expect(within(success).getByText('下单时间 2026年7月14日 16:00')).toBeInTheDocument()
     expect(within(success).getByText('上海市浦东新区示例路 1 号')).toBeInTheDocument()
     expect(within(success).getByText('微信支付')).toBeInTheDocument()
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/cart/checkout')).toHaveLength(1)
 
     await user.click(within(success).getByRole('button', { name: '继续选购' }))
-    expect(screen.getByRole('button', { name: '打开购物车，共 0 份' })).toHaveFocus()
+    expect(screen.getByRole('main')).toHaveFocus()
     expect(within(screen.getByRole('complementary', { name: '购物车' })).getByText('果篮还是空的')).toBeInTheDocument()
     expect(localStorage.getItem('fruit-store-cart-id')).toBe('cart_new')
   })
@@ -556,6 +580,53 @@ describe('App cart and checkout', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(opener).toHaveFocus()
+  })
+
+  it('traps forward and backward Tab navigation inside checkout', async () => {
+    vi.stubGlobal('fetch', statefulStoreFetch({ initialQuantity: 1 }))
+    const user = userEvent.setup()
+
+    render(<App />)
+    await screen.findByRole('heading', { name: '今日鲜果' })
+    const backgroundAction = screen.getByRole('button', { name: '加入购物车：芒果' })
+    await user.click(screen.getByRole('button', { name: '去结算' }))
+
+    const dialog = screen.getByRole('dialog')
+    const recipient = within(dialog).getByLabelText('收货人')
+    const close = within(dialog).getByRole('button', { name: '关闭结算' })
+    const submit = within(dialog).getByRole('button', { name: '确认支付 ¥29.90' })
+    expect(recipient).toHaveFocus()
+
+    await user.tab({ shift: true })
+    expect(close).toHaveFocus()
+    expect(backgroundAction).not.toHaveFocus()
+    await user.tab({ shift: true })
+    expect(submit).toHaveFocus()
+    expect(backgroundAction).not.toHaveFocus()
+
+    await user.tab()
+    expect(close).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(submit).toHaveFocus()
+    expect(backgroundAction).not.toHaveFocus()
+  })
+
+  it('restores mobile checkout focus to the launcher after closing its drawer', async () => {
+    vi.stubGlobal('fetch', statefulStoreFetch({ initialQuantity: 1 }))
+    const user = userEvent.setup()
+
+    render(<App />)
+    await screen.findByRole('heading', { name: '今日鲜果' })
+    const launcher = screen.getByRole('button', { name: '打开购物车，共 1 份' })
+    await user.click(launcher)
+    expect(screen.getByRole('complementary', { name: '购物车' })).toHaveClass('is-open')
+    await user.click(screen.getByRole('button', { name: '去结算' }))
+
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: '购物车' })).not.toHaveClass('is-open')
+    expect(launcher).toHaveFocus()
   })
 
   it('validates checkout fields without making a request', async () => {
@@ -692,6 +763,42 @@ describe('App cart and checkout', () => {
     expect(localStorage.getItem('fruit-store-cart-id')).toBe('cart_2')
   })
 
+  it('clears an expired cart and offers retry when replacement cart creation fails', async () => {
+    let cartCreations = 0
+    const fetchMock = vi.fn(async (url, options = {}) => {
+      if (url === '/api/products') return jsonResponse(products)
+      if (url === '/api/carts' && options.method === 'POST') {
+        cartCreations += 1
+        if (cartCreations === 1) return jsonResponse(expandedCart(1, { cartId: 'cart_expired' }))
+        if (cartCreations === 2) throw new TypeError('Failed to fetch')
+        return jsonResponse({ ...emptyCart, cartId: 'cart_retried' })
+      }
+      if (url === '/api/cart/items/mango') {
+        return jsonResponse(
+          { code: 'CART_NOT_FOUND', message: '购物车不存在或已过期' },
+          { ok: false, status: 404 },
+        )
+      }
+      throw new Error(`Unexpected request: ${options.method || 'GET'} ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+
+    render(<App />)
+    await screen.findByRole('heading', { name: '今日鲜果' })
+    await user.click(screen.getByRole('button', { name: '删除芒果' }))
+
+    const recoveryError = await screen.findByRole('alert')
+    expect(recoveryError).toHaveTextContent('无法连接商店服务，请稍后重试')
+    expect(within(recoveryError).getByRole('button', { name: '重新加载' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: '购物车' })).not.toBeInTheDocument()
+    expect(localStorage.getItem('fruit-store-cart-id')).toBeNull()
+
+    await user.click(within(recoveryError).getByRole('button', { name: '重新加载' }))
+    expect(await screen.findByRole('heading', { name: '今日鲜果' })).toBeInTheDocument()
+    expect(localStorage.getItem('fruit-store-cart-id')).toBe('cart_retried')
+  })
+
   it('recovers a cart missing during checkout without replaying checkout', async () => {
     let cartCreations = 0
     const fetchMock = vi.fn(async (url, options = {}) => {
@@ -729,6 +836,9 @@ describe('App cart and checkout', () => {
     expect(cartCreations).toBe(2)
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/cart/checkout')).toHaveLength(1)
     expect(localStorage.getItem('fruit-store-cart-id')).toBe('cart_2')
+
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('main')).toHaveFocus()
   })
 
   it('toggles the mobile cart drawer state', async () => {
@@ -749,5 +859,44 @@ describe('App cart and checkout', () => {
 
     await user.click(launcher)
     expect(launcher).toHaveAttribute('aria-expanded', 'false')
+  })
+})
+
+describe('OrderSuccessDialog', () => {
+  it('derives status and time from the order and traps Tab in both directions', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <button type="button">背景操作</button>
+        <OrderSuccessDialog
+          order={{
+            orderNumber: 'order_pending',
+            items: [],
+            totalCents: 0,
+            recipient: '张三',
+            mobile: '13800138000',
+            address: '上海',
+            paymentMethod: 'bank_card',
+            status: 'pending',
+            createdAt: '2026-07-14T08:00:00Z',
+          }}
+          onClose={() => {}}
+        />
+      </>,
+    )
+
+    const dialog = screen.getByRole('dialog')
+    const continueButton = within(dialog).getByRole('button', { name: '继续选购' })
+    const backgroundAction = screen.getByRole('button', { name: '背景操作' })
+    expect(within(dialog).getByRole('heading', { name: '等待支付' })).toBeInTheDocument()
+    expect(within(dialog).getByText('下单时间 2026年7月14日 16:00')).toBeInTheDocument()
+    expect(continueButton).toHaveFocus()
+
+    await user.tab()
+    expect(continueButton).toHaveFocus()
+    expect(backgroundAction).not.toHaveFocus()
+    await user.tab({ shift: true })
+    expect(continueButton).toHaveFocus()
+    expect(backgroundAction).not.toHaveFocus()
   })
 })
