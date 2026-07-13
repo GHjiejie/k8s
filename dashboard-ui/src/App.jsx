@@ -1,49 +1,141 @@
 import { useCallback, useEffect, useState } from 'react'
-import { loadMessage } from './api.js'
+import { createCart, loadCart, loadProducts, setCartItem } from './api.js'
+import { DEFAULT_FILTERS, applyProductFilters, formatCents, validatePriceRange } from './catalog.js'
+import ProductFilters from './components/ProductFilters.jsx'
+import ProductGrid from './components/ProductGrid.jsx'
+
+const CART_STORAGE_KEY = 'fruit-store-cart-id'
 
 export default function App() {
-  const [attempt, setAttempt] = useState(0)
-  const [state, setState] = useState({ status: 'loading' })
+  const [products, setProducts] = useState([])
+  const [filters, setFilters] = useState({ ...DEFAULT_FILTERS })
+  const [cartId, setCartId] = useState('')
+  const [cart, setCart] = useState(null)
+  const [loadStatus, setLoadStatus] = useState('loading')
+  const [retryCounter, setRetryCounter] = useState(0)
+  const [message, setMessage] = useState('')
+  const [pendingProduct, setPendingProduct] = useState('')
 
-  const retry = useCallback(() => setAttempt((value) => value + 1), [])
+  const retry = useCallback(() => {
+    setMessage('')
+    setLoadStatus('loading')
+    setRetryCounter((value) => value + 1)
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
-    setState({ status: 'loading' })
-    loadMessage(controller.signal)
-      .then((data) => setState({ status: 'success', data }))
-      .catch((error) => {
-        if (error.name !== 'AbortError') {
-          setState({ status: 'error', message: error.message })
-        }
-      })
-    return () => controller.abort()
-  }, [attempt])
+    let active = true
+
+    const createAndSaveCart = async () => {
+      const created = await createCart()
+      localStorage.setItem(CART_STORAGE_KEY, created.cartId)
+      return created
+    }
+
+    const recoverMissingCart = async (error) => {
+      if (error.code !== 'CART_NOT_FOUND') throw error
+      localStorage.removeItem(CART_STORAGE_KEY)
+      const created = await createAndSaveCart()
+      if (active) setMessage('之前的购物车已过期，请重新选择商品')
+      return created
+    }
+
+    const initialize = async () => {
+      try {
+        const saved = localStorage.getItem(CART_STORAGE_KEY)
+        const [catalog, activeCart] = await Promise.all([
+          loadProducts(controller.signal),
+          saved ? loadCart(saved).catch(recoverMissingCart) : createAndSaveCart(),
+        ])
+        if (!active) return
+        setProducts(catalog)
+        setCartId(activeCart.cartId)
+        setCart(activeCart)
+        setLoadStatus('success')
+      } catch (error) {
+        if (!active || error.name === 'AbortError') return
+        setMessage(error.message)
+        setLoadStatus('error')
+      }
+    }
+
+    initialize()
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [retryCounter])
+
+  const clearFilters = useCallback(() => setFilters({ ...DEFAULT_FILTERS }), [])
+
+  const addProduct = async (product) => {
+    if (!cartId || !cart || pendingProduct) return
+    const existing = cart.items.find((item) => item.productId === product.id)
+    setPendingProduct(product.id)
+    setMessage('')
+    try {
+      const updated = await setCartItem(cartId, product.id, (existing?.quantity || 0) + 1)
+      setCart(updated)
+    } catch (error) {
+      setMessage(error.message)
+    } finally {
+      setPendingProduct('')
+    }
+  }
+
+  const categories = products.reduce((result, product) => {
+    if (!result.some((category) => category.id === product.categoryId)) {
+      result.push({ id: product.categoryId, name: product.categoryName })
+    }
+    return result
+  }, [])
+  const visibleProducts = applyProductFilters(products, filters)
+  const rangeError = validatePriceRange(filters.minPrice, filters.maxPrice)
+  const itemCount = cart?.items.reduce((total, item) => total + item.quantity, 0) || 0
 
   return (
-    <main className="shell">
-      <section className="card">
-        <p className="eyebrow">Local Kubernetes</p>
-        <h1>Higress Gateway Demo</h1>
-        <p className="frontend-status">Frontend: dashboard-ui</p>
+    <>
+      <header>
+        <h1>鲜果小铺</h1>
+      </header>
 
-        {state.status === 'loading' && <p>Connecting to backend…</p>}
+      {loadStatus === 'loading' && <p>正在准备今日鲜果…</p>}
 
-        {state.status === 'error' && (
-          <div className="error" role="alert">
-            <p>{state.message}</p>
-            <button type="button" onClick={retry}>Retry</button>
-          </div>
-        )}
+      {loadStatus === 'error' && (
+        <div role="alert">
+          <p>{message}</p>
+          <button type="button" onClick={retry}>重新加载</button>
+        </div>
+      )}
 
-        {state.status === 'success' && (
-          <div className="success">
-            <span className="status-dot" aria-hidden="true" />
-            <p>{state.data.message}</p>
-            <small>{state.data.service}</small>
-          </div>
-        )}
-      </section>
-    </main>
+      {loadStatus === 'success' && (
+        <main className="store-layout">
+          <ProductFilters
+            categories={categories}
+            filters={filters}
+            rangeError={rangeError}
+            onChange={setFilters}
+            onClear={clearFilters}
+          />
+
+          <section aria-labelledby="catalog-heading">
+            <h2 id="catalog-heading">今日鲜果</h2>
+            {message && <p role="status">{message}</p>}
+            <ProductGrid
+              products={visibleProducts}
+              pendingProductId={pendingProduct}
+              onAdd={addProduct}
+              onClear={clearFilters}
+            />
+          </section>
+
+          <aside className="cart-panel" aria-label="购物车摘要">
+            <h2>购物车</h2>
+            <p>共 {itemCount} 份</p>
+            <p>{formatCents(cart?.totalCents || 0)}</p>
+          </aside>
+        </main>
+      )}
+    </>
   )
 }

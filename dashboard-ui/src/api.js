@@ -8,7 +8,7 @@ export class APIError extends Error {
   }
 }
 
-async function request(path, { signal, cartId, passthroughNetworkErrors = false, ...options } = {}) {
+async function request(path, { signal, cartId, ...options } = {}) {
   const headers = { ...options.headers }
   if (cartId) headers['X-Cart-ID'] = cartId
   if (options.body) headers['Content-Type'] = 'application/json'
@@ -17,7 +17,7 @@ async function request(path, { signal, cartId, passthroughNetworkErrors = false,
   try {
     response = await fetch(path, { ...options, headers, signal })
   } catch (error) {
-    if (error.name === 'AbortError' || passthroughNetworkErrors) throw error
+    if (error.name === 'AbortError') throw error
     throw new APIError('无法连接商店服务，请稍后重试')
   }
 
@@ -33,7 +33,6 @@ async function request(path, { signal, cartId, passthroughNetworkErrors = false,
 }
 
 export const loadProducts = (signal) => request('/api/products', { signal })
-export const loadMessage = (signal) => request('/api/message', { signal, passthroughNetworkErrors: true })
 export const createCart = () => request('/api/carts', { method: 'POST' })
 export const loadCart = (cartId) => request('/api/cart', { cartId })
 export const setCartItem = (cartId, productId, quantity) => request(`/api/cart/items/${encodeURIComponent(productId)}`, {
