@@ -8,7 +8,7 @@ export const DEFAULT_FILTERS = Object.freeze({
 })
 
 const cents = (value) => {
-  if (value === '' || value === null || value === undefined) return null
+  if (value === null || value === undefined || String(value).trim() === '') return null
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) : null
 }

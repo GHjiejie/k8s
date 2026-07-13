@@ -85,4 +85,25 @@ describe('fruit store API client', () => {
       message: '无法连接商店服务，请稍后重试',
     })
   })
+
+  it('passes an AbortError through unchanged', async () => {
+    const abortError = new DOMException('The operation was aborted', 'AbortError')
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abortError))
+
+    await expect(loadProducts()).rejects.toBe(abortError)
+  })
+
+  it('URL-encodes product IDs used as path segments', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({}),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await setCartItem('cart_1', 'mango/金煌', 1)
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/cart/items/mango%2F%E9%87%91%E7%85%8C', expect.objectContaining({
+      method: 'PUT',
+    }))
+  })
 })

@@ -59,6 +59,33 @@ describe('catalog utilities', () => {
     expect(result.map(({ id }) => id)).toEqual(['banana', 'coconut', 'apple-fuji', 'mango'])
   })
 
+  it('sorts equal prices stably in descending order', () => {
+    const result = applyProductFilters(products, {
+      ...DEFAULT_FILTERS,
+      sort: 'price-desc',
+    })
+
+    expect(result.map(({ id }) => id)).toEqual(['mango', 'apple-fuji', 'banana', 'coconut'])
+  })
+
+  it('treats blank and invalid price bounds as unset', () => {
+    const result = applyProductFilters(products, {
+      ...DEFAULT_FILTERS,
+      minPrice: 'not-a-price',
+      maxPrice: '   ',
+    })
+
+    expect(result.map(({ id }) => id)).toEqual(['mango', 'banana', 'coconut', 'apple-fuji'])
+  })
+
+  it('does not mutate the input product order while sorting', () => {
+    const originalOrder = products.map(({ id }) => id)
+
+    applyProductFilters(products, { ...DEFAULT_FILTERS, sort: 'price-asc' })
+
+    expect(products.map(({ id }) => id)).toEqual(originalOrder)
+  })
+
   it('rejects a minimum price greater than the maximum price', () => {
     expect(validatePriceRange('30', '20')).toBe('最低价格不能高于最高价格')
   })
