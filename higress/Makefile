@@ -21,7 +21,8 @@ install-gateway-api: check-tools check-context
 	kubectl apply -f $(GATEWAY_API_URL)
 
 install-higress: check-tools check-context
-	helm upgrade --install higress higress --repo $(HIGRESS_REPO) --version $(HIGRESS_VERSION) --namespace $(HIGRESS_NAMESPACE) --create-namespace --set global.local=true --set global.enableGatewayAPI=true --set higress-console.replicaCount=1 --wait --atomic --timeout 10m
+	helm upgrade --install higress higress --repo $(HIGRESS_REPO) --version $(HIGRESS_VERSION) --namespace $(HIGRESS_NAMESPACE) --create-namespace --set global.local=true --set global.enableGatewayAPI=true --set higress-core.gateway.service.type=ClusterIP --set higress-console.replicaCount=1 --wait --atomic --timeout 10m
+	kubectl delete ingress --namespace $(HIGRESS_NAMESPACE) --selector 'higress.io/resource-definer=higress,higress.io/domain_higress-default-domain=true' --ignore-not-found
 
 lint:
 	helm lint $(ROUTES_CHART)
