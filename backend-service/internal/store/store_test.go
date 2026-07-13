@@ -167,6 +167,45 @@ func TestCheckoutRejectsEmptyCart(t *testing.T) {
 	}
 }
 
+func TestCheckoutInsufficientStockDoesNotPartiallyDeduct(t *testing.T) {
+	s := store.New()
+	staleCart := s.CreateCart()
+	if _, err := s.SetCartItem(staleCart.ID, "mango", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetCartItem(staleCart.ID, "cherry", 3); err != nil {
+		t.Fatal(err)
+	}
+	drainingCart := s.CreateCart()
+	if _, err := s.SetCartItem(drainingCart.ID, "cherry", 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Checkout(drainingCart.ID, validCheckoutInput); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := s.Checkout(staleCart.ID, validCheckoutInput)
+	var domainErr *store.DomainError
+	if !errors.As(err, &domainErr) || domainErr.Code != "INSUFFICIENT_STOCK" {
+		t.Fatalf("error = %#v", err)
+	}
+	stocks := make(map[string]int)
+	for _, product := range s.Products() {
+		stocks[product.ID] = product.Stock
+	}
+	if stocks["mango"] != 12 || stocks["cherry"] != 0 {
+		t.Fatalf("stocks after rejected checkout = %#v", stocks)
+	}
+	retained, cartErr := s.Cart(staleCart.ID)
+	if cartErr != nil {
+		t.Fatal(cartErr)
+	}
+	if len(retained.Items) != 2 || retained.Items[0].ProductID != "mango" || retained.Items[0].Quantity != 1 ||
+		retained.Items[1].ProductID != "cherry" || retained.Items[1].Quantity != 3 {
+		t.Fatalf("losing cart = %#v", retained)
+	}
+}
+
 func TestConcurrentCheckoutDoesNotOversell(t *testing.T) {
 	s := store.New()
 	first := s.CreateCart()
@@ -177,33 +216,48 @@ func TestConcurrentCheckoutDoesNotOversell(t *testing.T) {
 		}
 	}
 
+	type checkoutResult struct {
+		cartID string
+		err    error
+	}
 	start := make(chan struct{})
-	errorsCh := make(chan error, 2)
+	results := make(chan checkoutResult, 2)
 	for _, cartID := range []string{first.ID, second.ID} {
 		go func(id string) {
 			<-start
 			_, err := s.Checkout(id, validCheckoutInput)
-			errorsCh <- err
+			results <- checkoutResult{cartID: id, err: err}
 		}(cartID)
 	}
 	close(start)
 
 	successes := 0
 	insufficientStock := 0
+	loserID := ""
 	for range 2 {
-		err := <-errorsCh
-		if err == nil {
+		result := <-results
+		if result.err == nil {
 			successes++
 			continue
 		}
 		var domainErr *store.DomainError
-		if errors.As(err, &domainErr) && domainErr.Code == "INSUFFICIENT_STOCK" {
+		if errors.As(result.err, &domainErr) && domainErr.Code == "INSUFFICIENT_STOCK" {
 			insufficientStock++
+			loserID = result.cartID
 			continue
 		}
-		t.Fatalf("unexpected error = %#v", err)
+		t.Fatalf("unexpected error = %#v", result.err)
 	}
 	if successes != 1 || insufficientStock != 1 {
 		t.Fatalf("successes = %d, insufficient stock = %d", successes, insufficientStock)
+	}
+	for _, product := range s.Products() {
+		if product.ID == "cherry" && product.Stock != 0 {
+			t.Fatalf("cherry stock = %d, want 0", product.Stock)
+		}
+	}
+	losingCart, err := s.Cart(loserID)
+	if err != nil || len(losingCart.Items) != 1 || losingCart.Items[0].ProductID != "cherry" || losingCart.Items[0].Quantity != 3 {
+		t.Fatalf("losing cart/error = %#v/%v", losingCart, err)
 	}
 }

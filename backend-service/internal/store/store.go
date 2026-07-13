@@ -256,7 +256,9 @@ func (s *Store) Checkout(cartID string, input CheckoutInput) (Order, error) {
 		product, _ := s.productLocked(productID)
 		product.Stock -= quantity
 	}
-	s.orders[order.OrderNumber] = order
+	storedOrder := order
+	storedOrder.Items = append([]OrderLine(nil), order.Items...)
+	s.orders[order.OrderNumber] = storedOrder
 	c.items = make(map[string]int)
 	c.updatedAt = time.Now().UTC()
 	return order, nil
