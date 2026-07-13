@@ -29,6 +29,7 @@ export default function App() {
   const checkoutPendingRef = useRef(false)
   const mainRef = useRef(null)
   const retryButtonRef = useRef(null)
+  const mobileCartPanelRef = useRef(null)
   const mobileCartLauncherRef = useRef(null)
   const checkoutRestoreFocusRef = useRef(null)
 
@@ -38,6 +39,12 @@ export default function App() {
       mountedRef.current = false
     }
   }, [])
+
+  useEffect(() => {
+    if (!mobileCartOpen) return undefined
+    const frame = requestAnimationFrame(() => mobileCartPanelRef.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [mobileCartOpen])
 
   const retry = useCallback(() => {
     setMessage('')
@@ -262,6 +269,7 @@ export default function App() {
             </section>
 
             <CartPanel
+              panelRef={mobileCartPanelRef}
               cart={cart}
               pendingProductId={pendingProduct}
               mobileOpen={mobileCartOpen}
@@ -280,7 +288,7 @@ export default function App() {
             ref={mobileCartLauncherRef}
             type="button"
             className="mobile-cart-launcher"
-            aria-label={`打开购物车，共 ${itemCount} 份`}
+            aria-label={`${mobileCartOpen ? '关闭' : '打开'}购物车，共 ${itemCount} 份`}
             aria-controls="shopping-cart"
             aria-expanded={mobileCartOpen}
             onClick={() => setMobileCartOpen((open) => !open)}

@@ -1,11 +1,17 @@
 import { formatCents } from '../catalog.js'
 
-export default function CartPanel({ cart, pendingProductId, mobileOpen, onReplace, onCheckout }) {
+export default function CartPanel({ panelRef, cart, pendingProductId, mobileOpen, onReplace, onCheckout }) {
   const items = cart?.items || []
   const itemCount = items.reduce((total, item) => total + item.quantity, 0)
 
   return (
-    <aside id="shopping-cart" className={`cart-panel${mobileOpen ? ' is-open' : ''}`} aria-label="购物车">
+    <aside
+      ref={panelRef}
+      id="shopping-cart"
+      className={`cart-panel${mobileOpen ? ' is-open' : ''}`}
+      aria-label="购物车"
+      tabIndex={-1}
+    >
       <h2>购物车</h2>
 
       {items.length === 0 ? (

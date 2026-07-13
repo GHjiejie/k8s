@@ -843,24 +843,31 @@ describe('App cart and checkout', () => {
     expect(screen.getByRole('main')).toHaveFocus()
   })
 
-  it('toggles the mobile cart drawer state', async () => {
-    vi.stubGlobal('fetch', statefulStoreFetch({ initialQuantity: 1 }))
+  it('moves focus into the mobile cart and exposes a keyboard close action', async () => {
+    vi.stubGlobal('fetch', successfulStoreFetch())
     const user = userEvent.setup()
 
     render(<App />)
     await screen.findByRole('heading', { name: '今日鲜果' })
-    const launcher = screen.getByRole('button', { name: '打开购物车，共 1 份' })
+    const launcher = screen.getByRole('button', { name: '打开购物车，共 0 份' })
     const cart = screen.getByRole('complementary', { name: '购物车' })
     expect(launcher).toHaveAttribute('aria-controls', 'shopping-cart')
     expect(cart).toHaveAttribute('id', 'shopping-cart')
     expect(launcher).toHaveAttribute('aria-expanded', 'false')
 
     await user.click(launcher)
+    await waitFor(() => expect(cart).toHaveFocus())
     expect(launcher).toHaveAttribute('aria-expanded', 'true')
     expect(cart).toHaveClass('is-open')
+    expect(screen.getByRole('button', { name: '关闭购物车，共 0 份' })).toBe(launcher)
 
-    await user.click(launcher)
+    await user.tab()
+    expect(launcher).toHaveFocus()
+    await user.keyboard('{Enter}')
     expect(launcher).toHaveAttribute('aria-expanded', 'false')
+    expect(cart).not.toHaveClass('is-open')
+    expect(screen.getByRole('button', { name: '打开购物车，共 0 份' })).toBe(launcher)
+    expect(launcher).toHaveFocus()
   })
 })
 
