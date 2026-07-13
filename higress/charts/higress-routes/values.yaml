@@ -1,0 +1,15 @@
+gatewayClass:
+  name: higress
+  controllerName: higress.io/gateway-controller
+
+gateway:
+  name: higress-demo
+  namespace: higress-system
+
+dashboard:
+  serviceName: dashboard-ui
+  servicePort: 80
+
+backend:
+  serviceName: backend-service
+  servicePort: 8080
