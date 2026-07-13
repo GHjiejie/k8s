@@ -11,13 +11,15 @@ import (
 	"time"
 
 	"example.com/local-higress/backend-service/internal/httpapi"
+	"example.com/local-higress/backend-service/internal/store"
 )
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	commerce := store.New()
 	server := &http.Server{
 		Addr:              ":8080",
-		Handler:           httpapi.NewHandler(logger),
+		Handler:           httpapi.NewHandler(logger, commerce),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

@@ -2,17 +2,22 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
+
+	"example.com/local-higress/backend-service/internal/store"
 )
 
 type handler struct {
 	logger *slog.Logger
+	store  *store.Store
 }
 
-func NewHandler(logger *slog.Logger) http.Handler {
-	return &handler{logger: logger}
+func NewHandler(logger *slog.Logger, commerce *store.Store) http.Handler {
+	return &handler{logger: logger, store: commerce}
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -21,32 +26,140 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.logger.Info("request", "method", r.Method, "path", r.URL.Path, "duration", time.Since(started))
 	}()
 
-	switch r.URL.Path {
-	case "/api/message":
-		if !allowGET(w, r) {
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{
-			"service": "backend-service",
-			"message": "Hello through Higress",
-		})
-	case "/healthz", "/readyz":
-		if !allowGET(w, r) {
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	switch {
+	case r.URL.Path == "/healthz" || r.URL.Path == "/readyz":
+		h.handleHealth(w, r)
+	case r.URL.Path == "/api/products":
+		h.handleProducts(w, r)
+	case r.URL.Path == "/api/carts":
+		h.handleCreateCart(w, r)
+	case r.URL.Path == "/api/cart":
+		h.handleGetCart(w, r)
+	case r.URL.Path == "/api/cart/checkout":
+		h.handleCheckout(w, r)
+	case strings.HasPrefix(r.URL.Path, "/api/cart/items/"):
+		h.handleCartItem(w, r, strings.TrimPrefix(r.URL.Path, "/api/cart/items/"))
 	default:
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		writeJSON(w, http.StatusNotFound, store.DomainError{Code: "NOT_FOUND", Message: "请求路径不存在"})
 	}
 }
 
-func allowGET(w http.ResponseWriter, r *http.Request) bool {
-	if r.Method == http.MethodGet {
+func (h *handler) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if !allowMethod(w, r, http.MethodGet) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *handler) handleProducts(w http.ResponseWriter, r *http.Request) {
+	if !allowMethod(w, r, http.MethodGet) {
+		return
+	}
+	writeJSON(w, http.StatusOK, h.store.Products())
+}
+
+func (h *handler) handleCreateCart(w http.ResponseWriter, r *http.Request) {
+	if !allowMethod(w, r, http.MethodPost) {
+		return
+	}
+	writeJSON(w, http.StatusCreated, h.store.CreateCart())
+}
+
+func (h *handler) handleGetCart(w http.ResponseWriter, r *http.Request) {
+	if !allowMethod(w, r, http.MethodGet) {
+		return
+	}
+
+	cart, err := h.store.Cart(r.Header.Get("X-Cart-ID"))
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cart)
+}
+
+func (h *handler) handleCartItem(w http.ResponseWriter, r *http.Request, productID string) {
+	if !allowMethod(w, r, http.MethodPut) {
+		return
+	}
+	if productID == "" {
+		h.writeError(w, r, &store.DomainError{
+			Code:    "PRODUCT_NOT_FOUND",
+			Message: "商品不存在",
+			Details: map[string]any{"productId": productID},
+		})
+		return
+	}
+	if strings.Contains(productID, "/") {
+		writeJSON(w, http.StatusNotFound, store.DomainError{Code: "NOT_FOUND", Message: "请求路径不存在"})
+		return
+	}
+
+	var input struct {
+		Quantity *int `json:"quantity"`
+	}
+	if err := decodeJSON(w, r, &input); err != nil || input.Quantity == nil {
+		writeJSON(w, http.StatusBadRequest, store.DomainError{Code: "INVALID_QUANTITY", Message: "请提供有效的商品数量"})
+		return
+	}
+
+	cart, err := h.store.SetCartItem(r.Header.Get("X-Cart-ID"), productID, *input.Quantity)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cart)
+}
+
+func (h *handler) handleCheckout(w http.ResponseWriter, r *http.Request) {
+	if !allowMethod(w, r, http.MethodPost) {
+		return
+	}
+
+	var input store.CheckoutInput
+	if err := decodeJSON(w, r, &input); err != nil {
+		writeJSON(w, http.StatusBadRequest, store.DomainError{Code: "INVALID_CHECKOUT", Message: "请提供有效的结算信息"})
+		return
+	}
+	order, err := h.store.Checkout(r.Header.Get("X-Cart-ID"), input)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, order)
+}
+
+func (h *handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	var domainErr *store.DomainError
+	if errors.As(err, &domainErr) {
+		status := http.StatusBadRequest
+		switch domainErr.Code {
+		case "CART_NOT_FOUND", "PRODUCT_NOT_FOUND":
+			status = http.StatusNotFound
+		case "INSUFFICIENT_STOCK":
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, domainErr)
+		return
+	}
+
+	h.logger.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+	writeJSON(w, http.StatusInternalServerError, store.DomainError{Code: "INTERNAL_ERROR", Message: "服务暂时不可用"})
+}
+
+func allowMethod(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method == method {
 		return true
 	}
-	w.Header().Set("Allow", http.MethodGet)
-	writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	w.Header().Set("Allow", method)
+	writeJSON(w, http.StatusMethodNotAllowed, store.DomainError{Code: "METHOD_NOT_ALLOWED", Message: "请求方法不支持"})
 	return false
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, value any) error {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(value)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
