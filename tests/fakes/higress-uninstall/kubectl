@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+printf '%s\n' "$*" >>"${KUBECTL_LOG:?KUBECTL_LOG must be set}"
+scenario="${KUBECTL_SCENARIO:?KUBECTL_SCENARIO must be set}"
+
+case "$*" in
+  'config current-context')
+    printf '%s\n' orbstack
+    ;;
+  'cluster-info')
+    ;;
+  'get gatewayclass higress --ignore-not-found -o name')
+    case "$scenario" in
+      absent)
+        ;;
+      class-query-error)
+        printf '%s\n' 'simulated GatewayClass query failure' >&2
+        exit 20
+        ;;
+      *)
+        printf '%s\n' gatewayclass.gateway.networking.k8s.io/higress
+        ;;
+    esac
+    ;;
+  'get gatewayclass higress -o jsonpath='{.spec.controllerName})
+    case "$scenario" in
+      controller-query-error)
+        printf '%s\n' 'simulated controllerName query failure' >&2
+        exit 21
+        ;;
+      foreign)
+        printf '%s\n' example.com/foreign-controller
+        ;;
+      *)
+        printf '%s\n' higress.io/gateway-controller
+        ;;
+    esac
+    ;;
+  'get gateways.gateway.networking.k8s.io --all-namespaces -o jsonpath='{range\ .items*gatewayClassName* )
+    case "$scenario" in
+      list-query-error)
+        printf '%s\n' 'simulated Gateway list failure' >&2
+        exit 23
+        ;;
+      referenced)
+        printf '%s\n' default/higress-demo team-a/shared-gateway
+        ;;
+      unreferenced)
+        ;;
+      *)
+        printf 'unexpected Gateway list query for scenario %s\n' "$scenario" >&2
+        exit 98
+        ;;
+    esac
+    ;;
+  'delete gatewayclass higress')
+    printf '%s\n' gatewayclass.gateway.networking.k8s.io/higress
+    ;;
+  *)
+    printf 'unexpected kubectl invocation: %s\n' "$*" >&2
+    exit 97
+    ;;
+esac

@@ -25,6 +25,7 @@ done
 assert_ordered "$root/higress/Makefile" \
   'helm uninstall $(ROUTES_RELEASE)' \
   'helm uninstall higress' \
+  'class_name="$$(kubectl get gatewayclass higress --ignore-not-found -o name)' \
   'controller_name="$$(kubectl get gatewayclass higress' \
   'higress.io/gateway-controller' \
   'gatewayClassName=="higress")]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' \

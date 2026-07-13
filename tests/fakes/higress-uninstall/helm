@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+printf 'helm %s\n' "$*" >>"${KUBECTL_LOG:?KUBECTL_LOG must be set}"

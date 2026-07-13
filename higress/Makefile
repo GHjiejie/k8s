@@ -52,18 +52,30 @@ console-forward: check-context
 uninstall: check-context
 	helm uninstall $(ROUTES_RELEASE) --namespace default --ignore-not-found
 	helm uninstall higress --namespace $(HIGRESS_NAMESPACE) --ignore-not-found
-	@controller_name="$$(kubectl get gatewayclass higress -o jsonpath='{.spec.controllerName}' 2>/dev/null || true)"; \
-	if [ -z "$$controller_name" ]; then \
+	@class_name="$$(kubectl get gatewayclass higress --ignore-not-found -o name)" || { \
+		echo "Unable to query GatewayClass/higress; refusing cleanup" >&2; \
+		exit 1; \
+	}; \
+	if [ -z "$$class_name" ]; then \
 		echo "GatewayClass/higress is already absent"; \
-	elif [ "$$controller_name" != "higress.io/gateway-controller" ]; then \
-		echo "Preserving GatewayClass/higress: controllerName is '$$controller_name'"; \
 	else \
-		references="$$(kubectl get gateways.gateway.networking.k8s.io --all-namespaces -o jsonpath='{range .items[?(@.spec.gatewayClassName=="higress")]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')"; \
-		if [ -n "$$references" ]; then \
-			echo "Preserving GatewayClass/higress: referenced by Gateway(s):"; \
-			printf '%s\n' "$$references"; \
+		controller_name="$$(kubectl get gatewayclass higress -o jsonpath='{.spec.controllerName}')" || { \
+			echo "Unable to query controllerName for GatewayClass/higress; preserving it" >&2; \
+			exit 1; \
+		}; \
+		if [ "$$controller_name" != "higress.io/gateway-controller" ]; then \
+			echo "Preserving GatewayClass/higress: controllerName is '$$controller_name'"; \
 		else \
-			kubectl delete gatewayclass higress; \
+			references="$$(kubectl get gateways.gateway.networking.k8s.io --all-namespaces -o jsonpath='{range .items[?(@.spec.gatewayClassName=="higress")]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')" || { \
+				echo "Unable to list Gateways; preserving GatewayClass/higress" >&2; \
+				exit 1; \
+			}; \
+			if [ -n "$$references" ]; then \
+				echo "Preserving GatewayClass/higress: referenced by Gateway(s):"; \
+				printf '%s\n' "$$references"; \
+			else \
+				kubectl delete gatewayclass higress; \
+			fi; \
 		fi; \
 	fi
 

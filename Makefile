@@ -9,6 +9,8 @@ build:
 test:
 	$(MAKE) -C backend-service test
 	$(MAKE) -C dashboard-ui test
+	bash tests/makefile-contracts.sh
+	bash tests/gatewayclass-cleanup.sh
 
 lint:
 	$(MAKE) -C backend-service lint

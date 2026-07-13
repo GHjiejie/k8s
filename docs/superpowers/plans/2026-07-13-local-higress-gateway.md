@@ -1236,7 +1236,8 @@ install-gateway-api: check-tools check-context
 	kubectl apply -f $(GATEWAY_API_URL)
 
 install-higress: check-tools check-context
-	helm upgrade --install higress higress --repo $(HIGRESS_REPO) --version $(HIGRESS_VERSION) --namespace $(HIGRESS_NAMESPACE) --create-namespace --set global.local=true --set global.enableGatewayAPI=true --set higress-console.replicaCount=1 --wait --atomic --timeout 10m
+	helm upgrade --install higress higress --repo $(HIGRESS_REPO) --version $(HIGRESS_VERSION) --namespace $(HIGRESS_NAMESPACE) --create-namespace --set global.local=true --set global.enableGatewayAPI=true --set higress-core.gateway.service.type=ClusterIP --set higress-console.replicaCount=1 --wait --atomic --timeout 10m
+	kubectl delete ingress --namespace $(HIGRESS_NAMESPACE) --selector 'higress.io/resource-definer=higress,higress.io/domain_higress-default-domain=true' --ignore-not-found
 
 lint:
 	helm lint $(ROUTES_CHART)
@@ -1266,18 +1267,30 @@ console-forward: check-context
 uninstall: check-context
 	helm uninstall $(ROUTES_RELEASE) --namespace default --ignore-not-found
 	helm uninstall higress --namespace $(HIGRESS_NAMESPACE) --ignore-not-found
-	@controller_name="$$(kubectl get gatewayclass higress -o jsonpath='{.spec.controllerName}' 2>/dev/null || true)"; \
-	if [ -z "$$controller_name" ]; then \
+	@class_name="$$(kubectl get gatewayclass higress --ignore-not-found -o name)" || { \
+		echo "Unable to query GatewayClass/higress; refusing cleanup" >&2; \
+		exit 1; \
+	}; \
+	if [ -z "$$class_name" ]; then \
 		echo "GatewayClass/higress is already absent"; \
-	elif [ "$$controller_name" != "higress.io/gateway-controller" ]; then \
-		echo "Preserving GatewayClass/higress: controllerName is '$$controller_name'"; \
 	else \
-		references="$$(kubectl get gateways.gateway.networking.k8s.io --all-namespaces -o jsonpath='{range .items[?(@.spec.gatewayClassName=="higress")]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')"; \
-		if [ -n "$$references" ]; then \
-			echo "Preserving GatewayClass/higress: referenced by Gateway(s):"; \
-			printf '%s\n' "$$references"; \
+		controller_name="$$(kubectl get gatewayclass higress -o jsonpath='{.spec.controllerName}')" || { \
+			echo "Unable to query controllerName for GatewayClass/higress; preserving it" >&2; \
+			exit 1; \
+		}; \
+		if [ "$$controller_name" != "higress.io/gateway-controller" ]; then \
+			echo "Preserving GatewayClass/higress: controllerName is '$$controller_name'"; \
 		else \
-			kubectl delete gatewayclass higress; \
+			references="$$(kubectl get gateways.gateway.networking.k8s.io --all-namespaces -o jsonpath='{range .items[?(@.spec.gatewayClassName=="higress")]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')" || { \
+				echo "Unable to list Gateways; preserving GatewayClass/higress" >&2; \
+				exit 1; \
+			}; \
+			if [ -n "$$references" ]; then \
+				echo "Preserving GatewayClass/higress: referenced by Gateway(s):"; \
+				printf '%s\n' "$$references"; \
+			else \
+				kubectl delete gatewayclass higress; \
+			fi; \
 		fi; \
 	fi
 
@@ -1329,6 +1342,8 @@ build:
 test:
 	$(MAKE) -C backend-service test
 	$(MAKE) -C dashboard-ui test
+	bash tests/makefile-contracts.sh
+	bash tests/gatewayclass-cleanup.sh
 
 lint:
 	$(MAKE) -C backend-service lint
@@ -1453,7 +1468,7 @@ If `higress-gateway` is Pending, check scheduling events for conflicts on node `
 
 ## Cleanup
 
-Remove applications, routes, and Higress while retaining Gateway API CRDs. The controller-owned `GatewayClass/higress` is deleted only when owned by `higress.io/gateway-controller` and unreferenced; otherwise cleanup preserves it with a message:
+Remove applications, routes, and Higress while retaining Gateway API CRDs. The controller-owned `GatewayClass/higress` is deleted only when the class existence query succeeds, the class exists, its controller query succeeds and returns exactly `higress.io/gateway-controller`, and the cluster-wide Gateway query succeeds with no references. An absent, foreign-owned, or referenced class is preserved with a message. Any query error also preserves the class, prints a diagnostic, and makes uninstall exit nonzero:
 
 ```bash
 make uninstall
