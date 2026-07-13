@@ -4,7 +4,7 @@
 
 **Goal:** Build and deploy a React dashboard and Go backend through a local Higress 2.2.3 Gateway API entrypoint on OrbStack Kubernetes.
 
-**Architecture:** `dashboard-ui` and `backend-service` are peer projects with their own Docker image, Helm chart, and Makefile. A third peer project, `higress`, installs pinned Gateway API CRDs and the official Higress chart, then owns a GatewayClass, Gateway, and two HTTPRoutes; the root Makefile only orchestrates component targets.
+**Architecture:** `dashboard-ui` and `backend-service` are peer projects with their own Docker image, Helm chart, and Makefile. A third peer project, `higress`, installs pinned Gateway API CRDs and the official Higress chart. Higress 2.2.3 Controller dynamically creates and owns `GatewayClass/higress`; the local routes chart owns only a Gateway and two HTTPRoutes. The root Makefile only orchestrates component targets.
 
 **Tech Stack:** React 19, Vite 7, Vitest, unprivileged Nginx, Go 1.24+, Docker, Helm 4, Kubernetes Gateway API v1.5.1, Higress 2.2.3, OrbStack Kubernetes.
 
@@ -35,7 +35,7 @@
 - `dashboard-ui/Dockerfile`: Vite build and unprivileged Nginx runtime.
 - `dashboard-ui/charts/dashboard-ui/`: frontend Deployment and Service chart.
 - `dashboard-ui/Makefile`: frontend test, lint, image, Helm, rollout, and removal targets.
-- `higress/charts/higress-routes/`: GatewayClass, Gateway, and HTTPRoute chart.
+- `higress/charts/higress-routes/`: Gateway and HTTPRoute chart; it references but does not create the controller-owned GatewayClass.
 - `higress/Makefile`: Gateway API, Higress, route, status, forwarding, and removal targets.
 - `Makefile`: cross-component orchestration only.
 - `README.md`: prerequisites, first install, verification, troubleshooting, and cleanup.
@@ -479,6 +479,8 @@ check-image:
 
 deploy: check-context check-image
 	helm upgrade --install $(RELEASE) $(CHART) --namespace default --wait --atomic --timeout 5m
+	kubectl rollout restart deployment/$(RELEASE) --namespace default
+	kubectl rollout status deployment/$(RELEASE) --namespace default --timeout=120s
 
 verify: check-context
 	kubectl rollout status deployment/backend-service --namespace default --timeout=120s
@@ -1055,6 +1057,8 @@ check-image:
 
 deploy: check-context check-image
 	helm upgrade --install $(RELEASE) $(CHART) --namespace default --wait --atomic --timeout 5m
+	kubectl rollout restart deployment/$(RELEASE) --namespace default
+	kubectl rollout status deployment/$(RELEASE) --namespace default --timeout=120s
 
 verify: check-context
 	kubectl rollout status deployment/dashboard-ui --namespace default --timeout=120s
@@ -1089,14 +1093,14 @@ git commit -m "feat: package dashboard UI for Helm"
 **Files:**
 - Create: `higress/charts/higress-routes/Chart.yaml`
 - Create: `higress/charts/higress-routes/values.yaml`
-- Create: `higress/charts/higress-routes/templates/gatewayclass.yaml`
 - Create: `higress/charts/higress-routes/templates/gateway.yaml`
 - Create: `higress/charts/higress-routes/templates/httproutes.yaml`
 - Create: `higress/Makefile`
 
 **Interfaces:**
 - Consumes: Services `dashboard-ui:80` and `backend-service:8080` in `default`.
-- Produces: `GatewayClass/higress`, `Gateway/higress-demo`, and HTTPRoutes `dashboard-ui` and `backend-service`.
+- Consumes: controller-created `GatewayClass/higress` owned by `higress.io/gateway-controller`.
+- Produces: `Gateway/higress-demo` and HTTPRoutes `dashboard-ui` and `backend-service`.
 - Produces: foreground gateway port 8080 and Console port 8081.
 
 - [ ] **Step 1: Confirm the route chart does not exist yet**
@@ -1123,7 +1127,6 @@ Create `higress/charts/higress-routes/values.yaml`:
 ```yaml
 gatewayClass:
   name: higress
-  controllerName: higress.io/gateway-controller
 
 gateway:
   name: higress-demo
@@ -1138,18 +1141,9 @@ backend:
   servicePort: 8080
 ```
 
-- [ ] **Step 3: Add GatewayClass and Gateway templates**
+- [ ] **Step 3: Add the Gateway template**
 
-Create `higress/charts/higress-routes/templates/gatewayclass.yaml`:
-
-```yaml
-apiVersion: gateway.networking.k8s.io/v1
-kind: GatewayClass
-metadata:
-  name: {{ .Values.gatewayClass.name }}
-spec:
-  controllerName: {{ .Values.gatewayClass.controllerName | quote }}
-```
+Higress 2.2.3 Controller dynamically creates and owns `GatewayClass/higress`; do not add a GatewayClass template to the routes chart.
 
 Create `higress/charts/higress-routes/templates/gateway.yaml`:
 
@@ -1272,6 +1266,20 @@ console-forward: check-context
 uninstall: check-context
 	helm uninstall $(ROUTES_RELEASE) --namespace default --ignore-not-found
 	helm uninstall higress --namespace $(HIGRESS_NAMESPACE) --ignore-not-found
+	@controller_name="$$(kubectl get gatewayclass higress -o jsonpath='{.spec.controllerName}' 2>/dev/null || true)"; \
+	if [ -z "$$controller_name" ]; then \
+		echo "GatewayClass/higress is already absent"; \
+	elif [ "$$controller_name" != "higress.io/gateway-controller" ]; then \
+		echo "Preserving GatewayClass/higress: controllerName is '$$controller_name'"; \
+	else \
+		references="$$(kubectl get gateways.gateway.networking.k8s.io --all-namespaces -o jsonpath='{range .items[?(@.spec.gatewayClassName=="higress")]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')"; \
+		if [ -n "$$references" ]; then \
+			echo "Preserving GatewayClass/higress: referenced by Gateway(s):"; \
+			printf '%s\n' "$$references"; \
+		else \
+			kubectl delete gatewayclass higress; \
+		fi; \
+	fi
 
 uninstall-gateway-api: check-context
 	kubectl delete --ignore-not-found -f $(GATEWAY_API_URL)
@@ -1283,10 +1291,10 @@ Run:
 
 ```bash
 make -C higress lint
-helm template higress-routes higress/charts/higress-routes --namespace default | grep -E '^kind: (GatewayClass|Gateway|HTTPRoute)$'
+helm template higress-routes higress/charts/higress-routes --namespace default | grep -E '^kind: (Gateway|HTTPRoute)$'
 ```
 
-Expected: lint exits 0 and grep prints one GatewayClass, one Gateway, and two HTTPRoute lines.
+Expected: lint exits 0 and grep prints one Gateway and two HTTPRoute lines. Higress Controller creates `GatewayClass/higress` dynamically after installation.
 
 ```bash
 git add higress
@@ -1372,8 +1380,8 @@ This repository deploys a React dashboard and Go backend through Higress Gateway
 ## Prerequisites
 
 - OrbStack Kubernetes is enabled and `kubectl config current-context` prints `orbstack`.
-- Docker, kubectl, Helm 4, curl, Node.js 22+, npm, and Go 1.24+ are installed.
-- Ports 8080 and 8081 are available.
+- Docker, kubectl, Helm 4, curl, Node.js 22.12+, npm, and Go 1.24+ are installed.
+- Local ports 8080 and 8081 are available for port-forwards, and Kubernetes node hostPorts 80 and 443 are available for the `global.local=true` gateway Pod.
 - Internet access is available for npm packages, container base images, Gateway API CRDs, and the official Higress chart/images.
 
 ## Build and test
@@ -1441,9 +1449,11 @@ kubectl logs -n default deployment/backend-service
 
 If a Pod reports `ErrImageNeverPull`, run `make build` and then `make deploy`.
 
+If `higress-gateway` is Pending, check scheduling events for conflicts on node `hostPort` 80 or 443. Ports 8080 and 8081 are workstation port-forward ports, not substitutes for those node ports.
+
 ## Cleanup
 
-Remove applications, routes, and Higress while retaining Gateway API CRDs:
+Remove applications, routes, and Higress while retaining Gateway API CRDs. The controller-owned `GatewayClass/higress` is deleted only when owned by `higress.io/gateway-controller` and unreferenced; otherwise cleanup preserves it with a message:
 
 ```bash
 make uninstall

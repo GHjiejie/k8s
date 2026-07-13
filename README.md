@@ -5,8 +5,9 @@ This repository deploys a React dashboard and Go backend through Higress Gateway
 ## Prerequisites
 
 - OrbStack Kubernetes is enabled and `kubectl config current-context` prints `orbstack`.
-- Docker, kubectl, Helm 4, curl, Node.js 22+, npm, and Go 1.24+ are installed.
-- Ports 8080 and 8081 are available.
+- Docker, kubectl, Helm 4, curl, Node.js 22.12+, npm, and Go 1.24+ are installed.
+- Local ports 8080 and 8081 are available for the two port-forwards.
+- Kubernetes node ports 80 and 443 are available. Higress `global.local=true` binds the gateway Pod to these ports with `hostPort`.
 - Internet access is available for npm packages, container base images, Gateway API CRDs, and the official Higress chart/images.
 
 ## Build and test
@@ -35,6 +36,8 @@ make deploy
 ```
 
 The application Deployments, Services, and HTTPRoutes are installed in `default`. The Gateway remains in `higress-system`.
+
+Each application deploy restarts and waits for its Deployment, so a newly rebuilt local `:dev` image is loaded even though its image tag is unchanged.
 
 ## Access the application
 
@@ -74,9 +77,11 @@ kubectl logs -n default deployment/backend-service
 
 If a Pod reports `ErrImageNeverPull`, run `make build` and then `make deploy`.
 
+If `higress-gateway` remains Pending, inspect its scheduling events. The local Higress profile requires node `hostPort` 80 and 443; another workload using either port prevents the gateway Pod from scheduling. Ports 8080 and 8081 are only the workstation-side port-forward ports and do not resolve a node `hostPort` conflict.
+
 ## Cleanup
 
-Remove applications, routes, and Higress while retaining Gateway API CRDs:
+Remove applications, routes, and Higress while retaining Gateway API CRDs. Cleanup also deletes the controller-owned `GatewayClass/higress` only when its controller name is exactly `higress.io/gateway-controller` and no remaining Gateway references it; otherwise it is preserved with an explanatory message:
 
 ```bash
 make uninstall

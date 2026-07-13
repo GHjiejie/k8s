@@ -1,6 +1,5 @@
 gatewayClass:
   name: higress
-  controllerName: higress.io/gateway-controller
 
 gateway:
   name: higress-demo

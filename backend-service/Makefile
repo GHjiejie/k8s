@@ -30,6 +30,8 @@ check-image:
 
 deploy: check-context check-image
 	helm upgrade --install $(RELEASE) $(CHART) --namespace default --wait --atomic --timeout 5m
+	kubectl rollout restart deployment/$(RELEASE) --namespace default
+	kubectl rollout status deployment/$(RELEASE) --namespace default --timeout=120s
 
 verify: check-context
 	kubectl rollout status deployment/backend-service --namespace default --timeout=120s

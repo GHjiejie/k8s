@@ -74,7 +74,7 @@ The design uses only the existing `default` namespace for application resources 
 
 - `higress-system` contains Higress Controller, the Higress data-plane gateway, Higress Console, and `Gateway/higress-demo`.
 - `default` contains both applications, their Services, and their `HTTPRoute` resources.
-- `GatewayClass/higress` is cluster-scoped and uses controller name `higress.io/gateway-controller`.
+- Higress 2.2.3 Controller dynamically creates and owns cluster-scoped `GatewayClass/higress` with controller name `higress.io/gateway-controller`.
 
 Application Helm templates do not hard-code `metadata.namespace`. Their releases default to the current Helm namespace, which is `default` in the documented workflow. The routes chart explicitly places the Gateway in `higress-system` and the HTTPRoutes in its release namespace (`default`).
 
@@ -82,9 +82,8 @@ Application Helm templates do not hard-code `metadata.namespace`. Their releases
 
 The cluster prerequisite workflow installs the v1.5.1 standard Gateway API CRDs before installing Higress. Higress is installed from the official `higress` Helm chart at version 2.2.3 with its local profile, Console enabled, and `global.enableGatewayAPI=true` explicitly set.
 
-The `higress-routes` chart owns:
+Higress 2.2.3 Controller dynamically creates and owns `GatewayClass/higress` when Gateway API support is enabled. The `higress-routes` chart does not render that cluster-scoped resource; it owns only:
 
-- `GatewayClass/higress` with controller `higress.io/gateway-controller`.
 - `Gateway/higress-demo` in `higress-system` with an HTTP listener on port 80.
 - A listener policy that permits routes from all namespaces, allowing routes in `default` to attach to the Gateway in `higress-system`.
 - `HTTPRoute/dashboard-ui` in `default`, matching `PathPrefix /` and forwarding to `dashboard-ui:80`.
@@ -92,7 +91,7 @@ The `higress-routes` chart owns:
 
 Gateway API precedence selects the more specific `/api` route ahead of `/`. No path rewrite is required because the backend exposes its public API under `/api`.
 
-The gateway Service `higress-gateway` is exposed with `kubectl port-forward` at `http://localhost:8080`. The Console Service `higress-console` is independently exposed at `http://localhost:8081`.
+With `global.local=true`, the gateway Pod binds Kubernetes node `hostPort` 80 and 443, so those ports must not be occupied by another workload. The gateway Service `higress-gateway` is exposed with `kubectl port-forward` at workstation URL `http://localhost:8080`. The Console Service `higress-console` is independently exposed at workstation URL `http://localhost:8081`; these forwarding ports are unrelated to the node hostPorts.
 
 ## dashboard-ui
 
@@ -140,10 +139,12 @@ The root Makefile exposes:
 - `make port-forward`: forward the Higress gateway to `localhost:8080` in the foreground.
 - `make console-forward`: forward `higress-console:8080` to `localhost:8081` in the foreground.
 - `make verify`: verify workloads, Gateway API status, the frontend response, and the backend response.
-- `make uninstall`: remove the three local releases and Higress, while retaining Gateway API CRDs.
+- `make uninstall`: remove the three local releases and Higress, retain Gateway API CRDs, and conditionally delete an unreferenced controller-owned `GatewayClass/higress` only when its controller name matches `higress.io/gateway-controller`.
 - `make uninstall-gateway-api`: explicitly remove Gateway API CRDs when the user requests full cluster cleanup.
 
 Commands that change the cluster validate required executables and the active Kubernetes context first. Build and deployment targets are composable, so a normal first-time workflow is explicit rather than hidden inside one opaque command:
+
+Each application deploy explicitly restarts and waits for its Deployment after the Helm upgrade. This ensures rebuilding a fixed local `:dev` image replaces the Pod even though the rendered Helm manifest and image tag are unchanged.
 
 ```text
 make build
@@ -161,7 +162,7 @@ Make targets fail immediately when a required executable is missing, Kubernetes 
 
 Health probes contact each Pod directly and do not depend on Higress. This distinguishes application failure from routing failure. Gateway and HTTPRoute status conditions are treated as part of deployment health, not merely the existence of their resources.
 
-Removing application releases does not implicitly remove cluster-wide Gateway API CRDs. This avoids deleting shared APIs as a side effect of uninstalling the demo.
+Removing application releases does not implicitly remove cluster-wide Gateway API CRDs. After removing the routes and Higress releases, cleanup deletes `GatewayClass/higress` only if its controller name is exactly `higress.io/gateway-controller` and no Gateway in the cluster references it. A differently owned or referenced class is preserved with an explicit message. This cleanup is idempotent and avoids deleting shared APIs or resources as a side effect of uninstalling the demo.
 
 ## Testing and Verification
 

@@ -52,6 +52,20 @@ console-forward: check-context
 uninstall: check-context
 	helm uninstall $(ROUTES_RELEASE) --namespace default --ignore-not-found
 	helm uninstall higress --namespace $(HIGRESS_NAMESPACE) --ignore-not-found
+	@controller_name="$$(kubectl get gatewayclass higress -o jsonpath='{.spec.controllerName}' 2>/dev/null || true)"; \
+	if [ -z "$$controller_name" ]; then \
+		echo "GatewayClass/higress is already absent"; \
+	elif [ "$$controller_name" != "higress.io/gateway-controller" ]; then \
+		echo "Preserving GatewayClass/higress: controllerName is '$$controller_name'"; \
+	else \
+		references="$$(kubectl get gateways.gateway.networking.k8s.io --all-namespaces -o jsonpath='{range .items[?(@.spec.gatewayClassName=="higress")]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')"; \
+		if [ -n "$$references" ]; then \
+			echo "Preserving GatewayClass/higress: referenced by Gateway(s):"; \
+			printf '%s\n' "$$references"; \
+		else \
+			kubectl delete gatewayclass higress; \
+		fi; \
+	fi
 
 uninstall-gateway-api: check-context
 	kubectl delete --ignore-not-found -f $(GATEWAY_API_URL)
