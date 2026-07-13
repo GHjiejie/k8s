@@ -144,6 +144,7 @@ describe('App catalog', () => {
 
     expect(screen.getByText('正在准备今日鲜果…')).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: '今日鲜果' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '鲜果小铺' })).toBeInTheDocument()
     expect(screen.getByText('仅剩 2 份')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '香蕉已售罄' })).toBeDisabled()
     const storeLayout = screen.getByRole('main')
@@ -152,6 +153,7 @@ describe('App catalog', () => {
     expect(screen.getByRole('complementary', { name: '商品筛选' })).toHaveClass('filters')
     expect(screen.getByLabelText('水果商品列表')).toHaveClass('product-grid')
     expect(screen.getByRole('complementary', { name: '购物车' })).toHaveClass('cart-panel')
+    expect(screen.getByRole('button', { name: '打开购物车，共 0 份' })).toBeInTheDocument()
     const mangoCard = screen.getByRole('heading', { name: '芒果' }).closest('article')
     expect(within(mangoCard).getByText('1kg/袋')).toBeInTheDocument()
     expect(within(mangoCard).getByText('¥29.90')).toBeInTheDocument()
