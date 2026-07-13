@@ -19,3 +19,37 @@ h1 { margin: 8px 0; font-size: clamp(2rem, 7vw, 3.5rem); line-height: 1; }
 .success p { display: inline; font-size: 1.2rem; font-weight: 700; }
 .success small { display: block; margin-top: 10px; }
 .error button { border: 0; border-radius: 8px; padding: 10px 16px; color: white; background: #be123c; cursor: pointer; }
+.mobile-cart-launcher { display: none; }
+
+@media (max-width: 760px) {
+  .cart-panel {
+    position: fixed;
+    z-index: 10;
+    inset: 0 0 0 auto;
+    width: min(360px, 90vw);
+    overflow-y: auto;
+    padding: 24px;
+    background: white;
+    box-shadow: -16px 0 40px rgb(15 23 42 / 18%);
+    visibility: hidden;
+    transform: translateX(100%);
+    transition: transform 180ms ease, visibility 180ms;
+  }
+
+  .cart-panel.is-open {
+    visibility: visible;
+    transform: translateX(0);
+  }
+
+  .mobile-cart-launcher {
+    display: block;
+    position: fixed;
+    z-index: 11;
+    right: 16px;
+    bottom: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cart-panel { transition: none; }
+}

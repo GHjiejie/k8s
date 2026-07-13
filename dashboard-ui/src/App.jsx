@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createCart, loadCart, loadProducts, setCartItem } from './api.js'
-import { DEFAULT_FILTERS, applyProductFilters, formatCents, validatePriceRange } from './catalog.js'
+import { checkoutCart, createCart, loadCart, loadProducts, setCartItem } from './api.js'
+import { DEFAULT_FILTERS, applyProductFilters, validatePriceRange } from './catalog.js'
+import CartPanel from './components/CartPanel.jsx'
+import CheckoutDialog from './components/CheckoutDialog.jsx'
+import OrderSuccessDialog from './components/OrderSuccessDialog.jsx'
 import ProductFilters from './components/ProductFilters.jsx'
 import ProductGrid from './components/ProductGrid.jsx'
 
 const CART_STORAGE_KEY = 'fruit-store-cart-id'
+const RECOVERY_MESSAGE = '之前的购物车已过期，请重新选择商品'
 
 export default function App() {
   const [products, setProducts] = useState([])
@@ -15,13 +19,47 @@ export default function App() {
   const [retryCounter, setRetryCounter] = useState(0)
   const [message, setMessage] = useState('')
   const [pendingProduct, setPendingProduct] = useState('')
+  const [checkoutOpen, setCheckoutOpen] = useState(false)
+  const [checkoutPending, setCheckoutPending] = useState(false)
+  const [order, setOrder] = useState(null)
+  const [mobileCartOpen, setMobileCartOpen] = useState(false)
   const initializationRef = useRef(null)
+  const mountedRef = useRef(true)
+  const pendingProductRef = useRef('')
+  const checkoutPendingRef = useRef(false)
+  const mobileCartLauncherRef = useRef(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const retry = useCallback(() => {
     setMessage('')
     setLoadStatus('loading')
     setRetryCounter((value) => value + 1)
   }, [])
+
+  const createAndSaveCart = useCallback(async (isCurrent = () => mountedRef.current) => {
+    const created = await createCart()
+    if (isCurrent()) localStorage.setItem(CART_STORAGE_KEY, created.cartId)
+    return created
+  }, [])
+
+  const recoverMissingCart = useCallback(async (error, isCurrent = () => mountedRef.current) => {
+    if (error.code !== 'CART_NOT_FOUND') throw error
+    if (!isCurrent()) throw new DOMException('Cart recovery was superseded', 'AbortError')
+    if (isCurrent()) localStorage.removeItem(CART_STORAGE_KEY)
+    const created = await createAndSaveCart(isCurrent)
+    if (isCurrent()) {
+      setCartId(created.cartId)
+      setCart(created)
+      setMessage(RECOVERY_MESSAGE)
+    }
+    return created
+  }, [createAndSaveCart])
 
   useEffect(() => {
     const initialization = {
@@ -35,30 +73,15 @@ export default function App() {
       if (!isCurrent()) throw new DOMException('Initialization was superseded', 'AbortError')
     }
 
-    const createAndSaveCart = async () => {
-      const created = await createCart()
-      ensureCurrent()
-      localStorage.setItem(CART_STORAGE_KEY, created.cartId)
-      return created
-    }
-
-    const recoverMissingCart = async (error) => {
-      ensureCurrent()
-      if (error.code !== 'CART_NOT_FOUND') throw error
-      localStorage.removeItem(CART_STORAGE_KEY)
-      const created = await createAndSaveCart()
-      ensureCurrent()
-      setMessage('之前的购物车已过期，请重新选择商品')
-      return created
-    }
-
     const initialize = async () => {
       try {
         ensureCurrent()
         const saved = localStorage.getItem(CART_STORAGE_KEY)
         const [catalog, activeCart] = await Promise.all([
           loadProducts(initialization.controller.signal),
-          saved ? loadCart(saved).catch(recoverMissingCart) : createAndSaveCart(),
+          saved
+            ? loadCart(saved).catch((error) => recoverMissingCart(error, isCurrent))
+            : createAndSaveCart(isCurrent),
         ])
         ensureCurrent()
         setProducts(catalog)
@@ -79,22 +102,93 @@ export default function App() {
       initialization.active = false
       initialization.controller.abort()
     }
-  }, [retryCounter])
+  }, [createAndSaveCart, recoverMissingCart, retryCounter])
 
   const clearFilters = useCallback(() => setFilters({ ...DEFAULT_FILTERS }), [])
 
-  const addProduct = async (product) => {
-    if (!cartId || !cart || pendingProduct) return
-    const existing = cart.items.find((item) => item.productId === product.id)
-    setPendingProduct(product.id)
+  const refreshProductsAndCart = useCallback(async (activeCartId) => {
+    const [catalog, activeCart] = await Promise.all([
+      loadProducts(),
+      loadCart(activeCartId),
+    ])
+    if (!mountedRef.current) return
+    setProducts(catalog)
+    setCart(activeCart)
+  }, [])
+
+  const replaceQuantity = async (itemOrProduct, quantity) => {
+    if (!cartId || !cart || pendingProductRef.current || checkoutPendingRef.current) return
+    const productId = itemOrProduct.productId || itemOrProduct.id
+    pendingProductRef.current = productId
+    setPendingProduct(productId)
     setMessage('')
     try {
-      const updated = await setCartItem(cartId, product.id, (existing?.quantity || 0) + 1)
+      const updated = await setCartItem(cartId, productId, quantity)
+      if (!mountedRef.current) return
       setCart(updated)
+      const catalog = await loadProducts()
+      if (mountedRef.current) setProducts(catalog)
     } catch (error) {
-      setMessage(error.message)
+      if (!mountedRef.current) return
+      if (error.code === 'CART_NOT_FOUND') {
+        await recoverMissingCart(error)
+      } else if (error.code === 'INSUFFICIENT_STOCK') {
+        setMessage(error.message)
+        try {
+          await refreshProductsAndCart(cartId)
+        } catch {
+          // Keep the actionable stock message when the best-effort refresh also fails.
+        }
+      } else {
+        setMessage(error.message)
+      }
     } finally {
-      setPendingProduct('')
+      pendingProductRef.current = ''
+      if (mountedRef.current) setPendingProduct('')
+    }
+  }
+
+  const addProduct = (product) => {
+    const existing = cart?.items.find((item) => item.productId === product.id)
+    return replaceQuantity(product, (existing?.quantity || 0) + 1)
+  }
+
+  const closeCheckout = useCallback(() => setCheckoutOpen(false), [])
+  const closeOrder = useCallback(() => setOrder(null), [])
+
+  const submitCheckout = async (fields) => {
+    if (checkoutPendingRef.current || pendingProductRef.current) return
+    checkoutPendingRef.current = true
+    setCheckoutPending(true)
+    try {
+      const paidOrder = await checkoutCart(cartId, fields)
+      if (!mountedRef.current) return
+      mobileCartLauncherRef.current?.focus()
+      setCheckoutOpen(false)
+      setOrder(paidOrder)
+      setCart({ cartId, items: [], totalCents: 0 })
+      try {
+        const catalog = await loadProducts()
+        if (mountedRef.current) setProducts(catalog)
+      } catch (refreshError) {
+        if (mountedRef.current) setMessage(refreshError.message)
+      }
+    } catch (error) {
+      if (!mountedRef.current) throw error
+      if (error.code === 'CART_NOT_FOUND') {
+        await recoverMissingCart(error)
+      } else if (error.code === 'INSUFFICIENT_STOCK') {
+        setMessage(error.message)
+        try {
+          await refreshProductsAndCart(cartId)
+        } catch {
+          // The checkout dialog retains the backend stock error for the shopper.
+        }
+      }
+      throw error
+    } finally {
+      checkoutPendingRef.current = false
+      if (mountedRef.current) setCheckoutPending(false)
     }
   }
 
@@ -124,34 +218,64 @@ export default function App() {
       )}
 
       {loadStatus === 'success' && (
-        <main className="store-layout">
-          <ProductFilters
-            categories={categories}
-            filters={filters}
-            rangeError={rangeError}
-            onChange={setFilters}
-            onClear={clearFilters}
-          />
-
-          <section aria-labelledby="catalog-heading">
-            <h2 id="catalog-heading">今日鲜果</h2>
-            {message && <p role="status">{message}</p>}
-            <ProductGrid
-              products={visibleProducts}
-              pending={Boolean(pendingProduct)}
-              pendingProductId={pendingProduct}
-              onAdd={addProduct}
+        <>
+          <main className="store-layout">
+            <ProductFilters
+              categories={categories}
+              filters={filters}
+              rangeError={rangeError}
+              onChange={setFilters}
               onClear={clearFilters}
             />
-          </section>
 
-          <aside className="cart-panel" aria-label="购物车摘要">
-            <h2>购物车</h2>
-            <p>共 {itemCount} 份</p>
-            <p>{formatCents(cart?.totalCents || 0)}</p>
-          </aside>
-        </main>
+            <section aria-labelledby="catalog-heading">
+              <h2 id="catalog-heading">今日鲜果</h2>
+              {message && <p role="status">{message}</p>}
+              <ProductGrid
+                products={visibleProducts}
+                pending={Boolean(pendingProduct) || checkoutPending}
+                pendingProductId={pendingProduct}
+                onAdd={addProduct}
+                onClear={clearFilters}
+              />
+            </section>
+
+            <CartPanel
+              cart={cart}
+              pendingProductId={pendingProduct}
+              mobileOpen={mobileCartOpen}
+              onReplace={replaceQuantity}
+              onCheckout={() => {
+                setMobileCartOpen(false)
+                setCheckoutOpen(true)
+              }}
+            />
+          </main>
+
+          <button
+            ref={mobileCartLauncherRef}
+            type="button"
+            className="mobile-cart-launcher"
+            aria-label={`打开购物车，共 ${itemCount} 份`}
+            aria-controls="shopping-cart"
+            aria-expanded={mobileCartOpen}
+            onClick={() => setMobileCartOpen((open) => !open)}
+          >
+            购物车（{itemCount}）
+          </button>
+        </>
       )}
+
+      {checkoutOpen && (
+        <CheckoutDialog
+          totalCents={cart?.totalCents || 0}
+          pending={checkoutPending}
+          onClose={closeCheckout}
+          onSubmit={submitCheckout}
+        />
+      )}
+
+      {order && <OrderSuccessDialog order={order} onClose={closeOrder} />}
     </>
   )
 }
