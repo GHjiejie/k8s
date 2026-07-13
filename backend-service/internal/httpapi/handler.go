@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -79,9 +80,6 @@ func (h *handler) handleGetCart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleCartItem(w http.ResponseWriter, r *http.Request, productID string) {
-	if !allowMethod(w, r, http.MethodPut) {
-		return
-	}
 	if productID == "" {
 		h.writeError(w, r, &store.DomainError{
 			Code:    "PRODUCT_NOT_FOUND",
@@ -92,6 +90,9 @@ func (h *handler) handleCartItem(w http.ResponseWriter, r *http.Request, product
 	}
 	if strings.Contains(productID, "/") {
 		writeJSON(w, http.StatusNotFound, store.DomainError{Code: "NOT_FOUND", Message: "请求路径不存在"})
+		return
+	}
+	if !allowMethod(w, r, http.MethodPut) {
 		return
 	}
 
@@ -159,7 +160,17 @@ func allowMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 func decodeJSON(w http.ResponseWriter, r *http.Request, value any) error {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
-	return decoder.Decode(value)
+	if err := decoder.Decode(value); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return err
+		}
+		return errors.New("request body must contain exactly one JSON value")
+	}
+	return nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

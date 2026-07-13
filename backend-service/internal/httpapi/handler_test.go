@@ -262,6 +262,93 @@ func TestCartItemRequestBoundaries(t *testing.T) {
 	}
 }
 
+func TestRejectsTrailingRequestData(t *testing.T) {
+	const validCheckout = `{"recipient":"张三","mobile":"13800138000","address":"上海市浦东新区示例路 1 号","paymentMethod":"wechat"}`
+
+	tests := []struct {
+		name     string
+		method   string
+		path     string
+		body     string
+		wantCode string
+		setup    func(*testing.T, http.Handler, string)
+	}{
+		{
+			name:     "item second JSON value",
+			method:   http.MethodPut,
+			path:     "/api/cart/items/apple-fuji",
+			body:     `{"quantity":1}{"quantity":2}`,
+			wantCode: "INVALID_QUANTITY",
+		},
+		{
+			name:     "checkout trailing garbage",
+			method:   http.MethodPost,
+			path:     "/api/cart/checkout",
+			body:     validCheckout + ` trailing`,
+			wantCode: "INVALID_CHECKOUT",
+			setup:    addFujiToCart,
+		},
+		{
+			name:     "checkout oversized whitespace suffix",
+			method:   http.MethodPost,
+			path:     "/api/cart/checkout",
+			body:     validCheckout + strings.Repeat(" ", (1<<20)+1),
+			wantCode: "INVALID_CHECKOUT",
+			setup:    addFujiToCart,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := newServer()
+			createdResponse := serve(t, handler, http.MethodPost, "/api/carts", "", nil)
+			requireStatus(t, createdResponse, http.StatusCreated)
+			created := decodeBody[store.CartView](t, createdResponse)
+			if tt.setup != nil {
+				tt.setup(t, handler, created.ID)
+			}
+
+			res := serve(t, handler, tt.method, tt.path, created.ID, tt.body)
+			requireStatus(t, res, http.StatusBadRequest)
+			domainErr := decodeBody[store.DomainError](t, res)
+			if domainErr.Code != tt.wantCode {
+				t.Fatalf("error = %#v, want code %q", domainErr, tt.wantCode)
+			}
+		})
+	}
+}
+
+func addFujiToCart(t *testing.T, handler http.Handler, cartID string) {
+	t.Helper()
+	res := serve(t, handler, http.MethodPut, "/api/cart/items/apple-fuji", cartID, map[string]int{"quantity": 1})
+	requireStatus(t, res, http.StatusOK)
+}
+
+func TestMalformedItemPathPrecedesMethodValidation(t *testing.T) {
+	tests := []struct {
+		name, method, path, wantCode string
+	}{
+		{"empty ID GET", http.MethodGet, "/api/cart/items/", "PRODUCT_NOT_FOUND"},
+		{"empty ID POST", http.MethodPost, "/api/cart/items/", "PRODUCT_NOT_FOUND"},
+		{"nested ID GET", http.MethodGet, "/api/cart/items/apple-fuji/extra", "NOT_FOUND"},
+		{"nested ID POST", http.MethodPost, "/api/cart/items/apple-fuji/extra", "NOT_FOUND"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := serve(t, newServer(), tt.method, tt.path, "cart_unknown", nil)
+			requireStatus(t, res, http.StatusNotFound)
+			if allow := res.Header().Get("Allow"); allow != "" {
+				t.Fatalf("Allow = %q, want empty for malformed path", allow)
+			}
+			domainErr := decodeBody[store.DomainError](t, res)
+			if domainErr.Code != tt.wantCode {
+				t.Fatalf("error = %#v, want code %q", domainErr, tt.wantCode)
+			}
+		})
+	}
+}
+
 func TestMethodNotAllowed(t *testing.T) {
 	tests := []struct {
 		name, method, path, allow string
