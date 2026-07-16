@@ -34,7 +34,11 @@ assert_ordered "$root/Makefile" \
 assert_ordered "$root/Makefile" \
   'reset-backend-for-store-smoke:' \
   'kubectl rollout restart deployment/backend-service --namespace default' \
-  'kubectl rollout status deployment/backend-service --namespace default --timeout=120s'
+  'kubectl rollout status deployment/backend-service --namespace default --timeout=120s' \
+  'until curl -fsS http://localhost:8080/api/products >/dev/null 2>&1; do' \
+  'if (( SECONDS >= deadline )); then' \
+  'Timed out waiting for backend-service through Higress' \
+  'sleep 1'
 
 smoke_reset_line=$(grep -nF '$(MAKE) reset-backend-for-store-smoke' "$root/Makefile" | cut -d: -f1)
 smoke_test_line=$(grep -nF 'bash tests/store-api-e2e.sh' "$root/Makefile" | cut -d: -f1)

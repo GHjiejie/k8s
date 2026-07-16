@@ -39,6 +39,14 @@ verify:
 reset-backend-for-store-smoke:
 	kubectl rollout restart deployment/backend-service --namespace default
 	kubectl rollout status deployment/backend-service --namespace default --timeout=120s
+	@deadline=$$((SECONDS + 60)); \
+	until curl -fsS http://localhost:8080/api/products >/dev/null 2>&1; do \
+		if (( SECONDS >= deadline )); then \
+			echo "Timed out waiting for backend-service through Higress" >&2; \
+			exit 1; \
+		fi; \
+		sleep 1; \
+	done
 
 port-forward:
 	$(MAKE) -C higress port-forward
