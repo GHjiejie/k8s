@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: build test lint install-gateway-api install-higress deploy verify port-forward console-forward uninstall uninstall-gateway-api
+.PHONY: build test lint install-gateway-api install-higress deploy verify reset-backend-for-store-smoke port-forward console-forward uninstall uninstall-gateway-api
 
 build:
 	$(MAKE) -C backend-service build
@@ -33,7 +33,12 @@ verify:
 	$(MAKE) -C dashboard-ui verify
 	$(MAKE) -C higress verify
 	curl -fsS http://localhost:8080/ | grep -q '鲜果小铺'
+	$(MAKE) reset-backend-for-store-smoke
 	bash tests/store-api-e2e.sh
+
+reset-backend-for-store-smoke:
+	kubectl rollout restart deployment/backend-service --namespace default
+	kubectl rollout status deployment/backend-service --namespace default --timeout=120s
 
 port-forward:
 	$(MAKE) -C higress port-forward

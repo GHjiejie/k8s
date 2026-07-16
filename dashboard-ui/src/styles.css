@@ -283,8 +283,6 @@ header h1::before {
 
 /* Filters */
 .filters {
-  display: grid;
-  gap: 17px;
   border: 2px solid #eadccd;
   border-radius: var(--radius-lg);
   padding: 22px;
@@ -298,9 +296,20 @@ header h1::before {
 
 .filters::before {
   content: "商品筛选";
+  display: block;
+  margin-bottom: 17px;
   font-size: 1.3rem;
   font-weight: 900;
   letter-spacing: -.025em;
+}
+
+.filter-disclosure {
+  display: none;
+}
+
+.filter-form {
+  display: grid;
+  gap: 17px;
 }
 
 .filters fieldset {
@@ -326,7 +335,7 @@ header h1::before {
   font-size: .86rem;
 }
 
-.filters > button {
+.filter-form > button {
   border-color: #d7c5b7;
   background: transparent;
   box-shadow: none;
@@ -718,14 +727,35 @@ header h1::before {
   .filters {
     position: static;
     top: auto;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
     padding: 18px;
   }
 
-  .filters::before,
-  .filters fieldset,
-  .filters > button {
+  .filters::before {
+    display: none;
+  }
+
+  .filter-disclosure {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    border-color: #d7c5b7;
+    background: var(--yellow);
+    box-shadow: 0 5px 0 #c99f08;
+  }
+
+  .filter-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 17px;
+  }
+
+  .filter-form[hidden] {
+    display: none;
+  }
+
+  .filter-form fieldset,
+  .filter-form > button {
     grid-column: 1 / -1;
   }
 

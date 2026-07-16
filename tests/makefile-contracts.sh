@@ -22,6 +22,27 @@ for component in backend-service dashboard-ui; do
     'kubectl rollout status deployment/$(RELEASE) --namespace default --timeout=120s'
 done
 
+assert_ordered "$root/Makefile" \
+  'verify:' \
+  '$(MAKE) -C backend-service verify' \
+  '$(MAKE) -C dashboard-ui verify' \
+  '$(MAKE) -C higress verify' \
+  "curl -fsS http://localhost:8080/ | grep -q '鲜果小铺'" \
+  '$(MAKE) reset-backend-for-store-smoke' \
+  'bash tests/store-api-e2e.sh'
+
+assert_ordered "$root/Makefile" \
+  'reset-backend-for-store-smoke:' \
+  'kubectl rollout restart deployment/backend-service --namespace default' \
+  'kubectl rollout status deployment/backend-service --namespace default --timeout=120s'
+
+smoke_reset_line=$(grep -nF '$(MAKE) reset-backend-for-store-smoke' "$root/Makefile" | cut -d: -f1)
+smoke_test_line=$(grep -nF 'bash tests/store-api-e2e.sh' "$root/Makefile" | cut -d: -f1)
+if (( smoke_test_line != smoke_reset_line + 1 )); then
+  echo 'root verify must reset the backend immediately before the paid store smoke test' >&2
+  exit 1
+fi
+
 assert_ordered "$root/higress/Makefile" \
   'helm uninstall $(ROUTES_RELEASE)' \
   'helm uninstall higress' \

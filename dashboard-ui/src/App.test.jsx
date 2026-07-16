@@ -73,6 +73,16 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
+function useViewport({ mobile }) {
+  vi.stubGlobal('matchMedia', vi.fn((query) => ({
+    matches: mobile && query === '(max-width: 900px)',
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  })))
+}
+
 function expandedCart(quantity, { cartId = 'cart_new', availableStock = 2 } = {}) {
   return {
     cartId,
@@ -136,6 +146,59 @@ afterEach(() => {
 })
 
 describe('App catalog', () => {
+  it('collapses the complete mobile filters and preserves applied values across keyboard toggles', async () => {
+    useViewport({ mobile: true })
+    vi.stubGlobal('fetch', successfulStoreFetch())
+    const user = userEvent.setup()
+
+    render(<App />)
+    await screen.findByRole('heading', { name: '今日鲜果' })
+
+    const disclosure = screen.getByRole('button', { name: '展开商品筛选' })
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    expect(disclosure).toHaveAttribute('aria-controls', 'product-filter-form')
+    expect(screen.getByLabelText('搜索水果')).not.toBeVisible()
+    expect(screen.getByLabelText('水果分类')).not.toBeVisible()
+    expect(screen.getByLabelText('最低价')).not.toBeVisible()
+    expect(screen.getByLabelText('最高价')).not.toBeVisible()
+    expect(screen.getByLabelText('仅看有货')).not.toBeVisible()
+    expect(screen.getByLabelText('价格排序')).not.toBeVisible()
+
+    disclosure.focus()
+    await user.keyboard('{Enter}')
+    expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+    await user.type(screen.getByLabelText('搜索水果'), '芒')
+    expect(screen.getByRole('heading', { name: '芒果' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '红富士' })).not.toBeInTheDocument()
+
+    disclosure.focus()
+    await user.keyboard(' ')
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByLabelText('搜索水果')).not.toBeVisible()
+
+    disclosure.focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByLabelText('搜索水果')).toHaveValue('芒')
+    expect(screen.getByRole('heading', { name: '芒果' })).toBeInTheDocument()
+  })
+
+  it('shows the complete filter form directly on desktop', async () => {
+    useViewport({ mobile: false })
+    vi.stubGlobal('fetch', successfulStoreFetch())
+
+    render(<App />)
+    await screen.findByRole('heading', { name: '今日鲜果' })
+
+    expect(screen.queryByRole('button', { name: /商品筛选/ })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('搜索水果')).toBeVisible()
+    expect(screen.getByLabelText('水果分类')).toBeVisible()
+    expect(screen.getByLabelText('最低价')).toBeVisible()
+    expect(screen.getByLabelText('最高价')).toBeVisible()
+    expect(screen.getByLabelText('仅看有货')).toBeVisible()
+    expect(screen.getByLabelText('价格排序')).toBeVisible()
+    expect(screen.getByRole('button', { name: '清空筛选' })).toBeVisible()
+  })
+
   it('loads the fruit catalog and presents stock-aware product cards', async () => {
     const fetchMock = successfulStoreFetch()
     vi.stubGlobal('fetch', fetchMock)

@@ -57,7 +57,7 @@ In terminal 2, verify the rollouts, Gateway/HTTPRoute conditions, store HTML, an
 make verify
 ```
 
-`make verify` creates a cart through the public Higress `/api` route, buys two Red Fuji apples with simulated WeChat Pay, checks the paid order total, and confirms that checkout emptied the cart. It changes the in-memory demo state by completing that purchase, so repeated runs consume two Red Fuji units each; `make deploy` restarts the backend and resets the demo state.
+`make verify` first preserves the existing rollout, Gateway, route, and store HTML checks. Immediately before its paid public-API smoke test, it intentionally restarts and waits for `backend-service` in the `default` namespace. That reset restores seeded stock and clears every in-memory cart and order, so each verification begins from the same state. The smoke test then creates a cart through the public Higress `/api` route, buys two Red Fuji apples with simulated WeChat Pay, checks the paid order total, and confirms that checkout emptied the cart.
 
 To open Higress Console, keep this running in another terminal:
 

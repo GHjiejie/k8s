@@ -80,6 +80,7 @@ type Store struct {
 	products []Product
 	carts    map[string]*cart
 	orders   map[string]Order
+	now      func() time.Time
 }
 
 type cart struct {
@@ -89,6 +90,10 @@ type cart struct {
 }
 
 func New() *Store {
+	return newWithClock(time.Now)
+}
+
+func newWithClock(now func() time.Time) *Store {
 	return &Store{
 		products: []Product{
 			{ID: "mango", Name: "芒果", CategoryID: "tropical", CategoryName: "热带水果", Package: "1kg/袋", PriceCents: 2990, Stock: 12, Illustration: "🥭"},
@@ -114,6 +119,7 @@ func New() *Store {
 		},
 		carts:  make(map[string]*cart),
 		orders: make(map[string]Order),
+		now:    now,
 	}
 }
 
@@ -137,7 +143,9 @@ func (s *Store) CreateCart() CartView {
 			break
 		}
 	}
-	s.carts[id] = &cart{id: id, items: make(map[string]int)}
+	c := &cart{id: id, items: make(map[string]int)}
+	s.touchCart(c)
+	s.carts[id] = c
 	return CartView{ID: id, Items: []CartLine{}}
 }
 
@@ -187,6 +195,7 @@ func (s *Store) SetCartItem(cartID, productID string, quantity int) (CartView, e
 	} else {
 		c.items[productID] = quantity
 	}
+	s.touchCart(c)
 	return s.cartView(c), nil
 }
 
@@ -227,7 +236,7 @@ func (s *Store) Checkout(cartID string, input CheckoutInput) (Order, error) {
 		Address:       input.Address,
 		PaymentMethod: input.PaymentMethod,
 		Status:        "paid",
-		CreatedAt:     time.Now().UTC(),
+		CreatedAt:     s.now().UTC(),
 	}
 	for _, product := range s.products {
 		quantity, selected := c.items[product.ID]
@@ -260,8 +269,16 @@ func (s *Store) Checkout(cartID string, input CheckoutInput) (Order, error) {
 	storedOrder.Items = append([]OrderLine(nil), order.Items...)
 	s.orders[order.OrderNumber] = storedOrder
 	c.items = make(map[string]int)
-	c.updatedAt = time.Now().UTC()
+	s.touchCart(c)
 	return order, nil
+}
+
+func (s *Store) touchCart(c *cart) {
+	updatedAt := s.now().UTC()
+	if !updatedAt.After(c.updatedAt) {
+		updatedAt = c.updatedAt.Add(time.Nanosecond)
+	}
+	c.updatedAt = updatedAt
 }
 
 func (s *Store) product(id string) (Product, bool) {
