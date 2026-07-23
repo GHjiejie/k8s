@@ -18,7 +18,7 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	commerce := store.New()
 	server := &http.Server{
-		Addr:              ":8080",
+		Addr:              ":9090",
 		Handler:           httpapi.NewHandler(logger, commerce),
 		ReadHeaderTimeout: 5 * time.Second,
 	}

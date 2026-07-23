@@ -7,5 +7,5 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/backend
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/backend-service /backend-service
-EXPOSE 8080
+EXPOSE 9090
 ENTRYPOINT ["/backend-service"]

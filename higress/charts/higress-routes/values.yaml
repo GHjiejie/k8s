@@ -7,8 +7,8 @@ gateway:
 
 dashboard:
   serviceName: dashboard-ui
-  servicePort: 80
+  servicePort: 9090
 
 backend:
   serviceName: backend-service
-  servicePort: 8080
+  servicePort: 9090

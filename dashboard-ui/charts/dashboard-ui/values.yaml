@@ -6,7 +6,7 @@ image:
   pullPolicy: Never
 
 service:
-  port: 80
+  port: 9090
 
 resources:
   requests:
