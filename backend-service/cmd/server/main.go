@@ -16,7 +16,14 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	commerce := store.New()
+	databaseContext, cancelDatabase := context.WithTimeout(context.Background(), 15*time.Second)
+	commerce, err := store.OpenPostgres(databaseContext, os.Getenv("DATABASE_URL"))
+	cancelDatabase()
+	if err != nil {
+		logger.Error("database initialization failed", "error", err)
+		os.Exit(1)
+	}
+	defer commerce.Close()
 	server := &http.Server{
 		Addr:              ":9090",
 		Handler:           httpapi.NewHandler(logger, commerce),

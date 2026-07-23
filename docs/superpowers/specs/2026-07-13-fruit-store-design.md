@@ -11,7 +11,7 @@ Browser -> Higress Gateway -> dashboard-ui
 Browser -> Higress Gateway -> /api/* -> backend-service
 ```
 
-The feature demonstrates application behavior through Higress and Kubernetes without introducing accounts, external payment providers, databases, or persistent storage.
+The feature demonstrates application behavior through Higress and Kubernetes with PostgreSQL-backed commerce state, without introducing accounts or external payment providers.
 
 ## Scope
 
@@ -19,13 +19,13 @@ The implementation includes:
 
 - A responsive fruit catalog with keyword, category, price, stock, and sorting controls.
 - Twenty fixed products sold in integer quantities using fixed package sizes.
-- Anonymous carts held in backend memory and identified by a browser-stored cart ID.
+- Anonymous carts held in PostgreSQL and identified by a browser-stored cart ID.
 - Backend-authoritative prices, stock, cart totals, and checkout.
 - Delivery details and three simulated payment methods.
 - A paid-order confirmation containing the order number and complete order summary.
 - Unit, component, Helm, and browser-level verification.
 
-The implementation excludes login, user profiles, order history, real payment processing, shipping calculation, promotions, pagination, server-side product search, databases, and persistence across backend restarts.
+The implementation excludes login, user profiles, order history, real payment processing, shipping calculation, promotions, pagination, and server-side product search.
 
 ## Existing Deployment Architecture
 
@@ -62,7 +62,7 @@ The existing local images, component Helm charts, root orchestration, health pro
 
 ## Backend Domain Model
 
-`backend-service` owns all mutable commerce state. A single in-memory store contains products, carts, and completed orders and protects access with a read/write lock.
+`backend-service` owns all mutable commerce state. PostgreSQL stores products, carts, inventory, completed orders, and immutable order snapshots; checkout uses a database transaction and row locks to prevent overselling.
 
 ### Product
 
@@ -94,7 +94,7 @@ An order contains:
 - Payment status fixed to `paid` for successful simulated checkouts.
 - Creation timestamp.
 
-Orders are retained only in backend memory for the process lifetime. No order-history API or UI is exposed.
+Orders are retained in PostgreSQL for the process lifetime and beyond backend restarts. No order-history API or UI is exposed.
 
 ## HTTP API
 
@@ -288,7 +288,7 @@ Existing `helm lint`, `helm template`, rollout, Gateway, HTTPRoute, health, and 
 
 No new Helm release, namespace, route, registry, or top-level directory is introduced. The existing Dockerfiles and Helm charts package the changed application code. Deployment continues to use the component Makefiles and root workflow, including image rebuild, Helm upgrade, forced rollout for fixed local `:dev` tags, and readiness checks.
 
-The README is updated to describe the store workflow, simulated and in-memory limitations, restart behavior, and how to run tests and verify one purchase through the existing local URLs.
+The README is updated to describe the store workflow, simulated payment limitations, PostgreSQL persistence, restart behavior, and how to run tests and verify one purchase through the existing local URLs.
 
 ## Completion Criteria
 
@@ -298,5 +298,5 @@ The work is complete when:
 - Anonymous cart operations are backend-authoritative and recover cleanly after an invalid stored cart ID.
 - Checkout validates input, prevents overselling, atomically deducts stock, clears the cart, and returns a paid-order snapshot.
 - Desktop and mobile layouts expose the approved filter, product, cart, checkout, and success flows.
-- No real payment, database, login, order history, new namespace, or deployment topology is introduced.
+- No real payment, login, order history, new namespace, or unrelated deployment topology is introduced.
 - Frontend, backend, Helm, Kubernetes, Higress, and full browser-flow verification pass.

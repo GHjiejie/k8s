@@ -8,6 +8,10 @@ image:
 service:
   port: 9090
 
+database:
+  secretName: postgresql
+  secretKey: DATABASE_URL
+
 resources:
   requests:
     cpu: 10m

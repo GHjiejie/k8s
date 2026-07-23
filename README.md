@@ -2,7 +2,7 @@
 
 This repository deploys a React fruit store and Go backend through Higress Gateway API on the local OrbStack Kubernetes cluster. The store offers 20 fruits and five filter dimensions: keyword, category, price range, in-stock availability, and price order.
 
-The backend is authoritative for the catalog, stock, carts, and orders. The browser persists only the opaque cart ID in `localStorage`; cart and order payloads are not persisted client-side. Backend state is in memory, so restarting the backend resets stock, carts, and orders. Checkout supports WeChat Pay, Alipay, and bank card, but all three payment flows are simulated and do not contact a payment provider.
+The backend is authoritative for the catalog, stock, carts, and orders. PostgreSQL stores all commerce state on a persistent volume; restarting the backend or PostgreSQL does not reset it. The browser persists only the opaque cart ID in `localStorage`; cart and order payloads are not persisted client-side. Checkout supports WeChat Pay, Alipay, and bank card, but all three payment flows are simulated and do not contact a payment provider.
 
 ## Prerequisites
 
@@ -37,9 +37,11 @@ This installs Gateway API v1.5.1 and Higress 2.2.3 with Console into `higress-sy
 make deploy
 ```
 
-The application Deployments, Services, and HTTPRoutes are installed in `default`. The existing Higress release and Gateway remain in `higress-system`.
+The PostgreSQL StatefulSet, Secret, PVC, and Service, along with the application Deployments, Services, and HTTPRoutes, are installed in `default`. The existing Higress release and Gateway remain in `higress-system`.
 
 Each application deploy restarts and waits for its Deployment, so a newly rebuilt local `:dev` image is loaded even though its image tag is unchanged.
+
+The backend reads `DATABASE_URL` from the `postgresql` Secret. For local development outside Kubernetes, it defaults to `postgres://fruit_store:fruit_store@localhost:5432/fruit_store?sslmode=disable`; set `DATABASE_URL` to override it.
 
 ## Access the application
 
@@ -57,7 +59,7 @@ In terminal 2, verify the rollouts, Gateway/HTTPRoute conditions, store HTML, an
 make verify
 ```
 
-`make verify` first preserves the existing rollout, Gateway, route, and store HTML checks. Immediately before its paid public-API smoke test, it intentionally restarts and waits for `backend-service` in the `default` namespace. That reset restores seeded stock and clears every in-memory cart and order, so each verification begins from the same state. The smoke test then creates a cart through the public Higress `/api` route, buys two Red Fuji apples with simulated WeChat Pay, checks the paid order total, and confirms that checkout emptied the cart.
+`make verify` first checks the database, application rollouts, Gateway, routes, and store HTML. Immediately before its paid public-API smoke test, it clears the smoke-test carts/orders and restores the Red Fuji stock directly in PostgreSQL. The smoke test then creates a cart through the public Higress `/api` route, buys two Red Fuji apples with simulated WeChat Pay, checks the paid order total, and confirms that checkout emptied the cart.
 
 To open Higress Console, keep this running in another terminal:
 
@@ -86,6 +88,7 @@ kubectl get gatewayclass,gateway,httproute -A
 kubectl describe gateway higress-demo -n higress-system
 kubectl get httproute dashboard-ui backend-service -n default -o yaml
 kubectl get events -A --sort-by=.lastTimestamp
+kubectl get statefulset,pvc,secret -n default
 kubectl logs -n higress-system deployment/higress-controller
 kubectl logs -n default deployment/backend-service
 ```
@@ -96,7 +99,7 @@ If `higress-gateway` remains Pending, inspect its scheduling events. The local H
 
 ## Cleanup
 
-Remove applications, routes, and Higress while retaining Gateway API CRDs. Cleanup also deletes the controller-owned `GatewayClass/higress` only when its controller name is exactly `higress.io/gateway-controller` and no remaining Gateway references it; otherwise it is preserved with an explanatory message:
+Remove applications, PostgreSQL resources, routes, and Higress while retaining Gateway API CRDs. The PostgreSQL PVC is retained by Kubernetes so the database volume is not removed by the Helm uninstall. Cleanup also deletes the controller-owned `GatewayClass/higress` only when its controller name is exactly `higress.io/gateway-controller` and no remaining Gateway references it; otherwise it is preserved with an explanatory message:
 
 ```bash
 make uninstall

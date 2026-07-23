@@ -20,7 +20,10 @@ func TestCartUpdatedAtStartsNonZeroAndAdvancesOnEverySuccessfulMutation(t *testi
 		return value
 	})
 
-	created := s.CreateCart()
+	created, err := s.CreateCart()
+	if err != nil {
+		t.Fatal(err)
+	}
 	c := s.carts[created.ID]
 	if c.updatedAt.IsZero() {
 		t.Fatal("created cart updatedAt is zero")
@@ -67,7 +70,10 @@ func TestCartUpdatedAtAdvancesOnCheckout(t *testing.T) {
 		next++
 		return value
 	})
-	created := s.CreateCart()
+	created, err := s.CreateCart()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.SetCartItem(created.ID, "mango", 1); err != nil {
 		t.Fatal(err)
 	}

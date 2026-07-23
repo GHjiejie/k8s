@@ -4,7 +4,10 @@ import "testing"
 
 func TestCheckoutStoresIndependentOrderSnapshot(t *testing.T) {
 	s := New()
-	cart := s.CreateCart()
+	cart, err := s.CreateCart()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.SetCartItem(cart.ID, "strawberry", 2); err != nil {
 		t.Fatal(err)
 	}

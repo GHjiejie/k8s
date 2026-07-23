@@ -25,6 +25,12 @@ spec:
         - name: backend-service
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.secretName }}
+                  key: {{ .Values.database.secretKey }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

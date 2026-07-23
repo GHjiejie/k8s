@@ -14,10 +14,10 @@ import (
 
 type handler struct {
 	logger *slog.Logger
-	store  *store.Store
+	store  store.Commerce
 }
 
-func NewHandler(logger *slog.Logger, commerce *store.Store) http.Handler {
+func NewHandler(logger *slog.Logger, commerce store.Commerce) http.Handler {
 	return &handler{logger: logger, store: commerce}
 }
 
@@ -49,6 +49,13 @@ func (h *handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if !allowMethod(w, r, http.MethodGet) {
 		return
 	}
+	if r.URL.Path == "/readyz" {
+		if err := h.store.Ready(); err != nil {
+			h.logger.Error("readiness check failed", "error", err)
+			writeJSON(w, http.StatusServiceUnavailable, store.DomainError{Code: "DATABASE_UNAVAILABLE", Message: "数据库暂时不可用"})
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -56,14 +63,24 @@ func (h *handler) handleProducts(w http.ResponseWriter, r *http.Request) {
 	if !allowMethod(w, r, http.MethodGet) {
 		return
 	}
-	writeJSON(w, http.StatusOK, h.store.Products())
+	products, err := h.store.Products()
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, products)
 }
 
 func (h *handler) handleCreateCart(w http.ResponseWriter, r *http.Request) {
 	if !allowMethod(w, r, http.MethodPost) {
 		return
 	}
-	writeJSON(w, http.StatusCreated, h.store.CreateCart())
+	cart, err := h.store.CreateCart()
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, cart)
 }
 
 func (h *handler) handleGetCart(w http.ResponseWriter, r *http.Request) {

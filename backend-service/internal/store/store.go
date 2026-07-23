@@ -83,6 +83,22 @@ type Store struct {
 	now      func() time.Time
 }
 
+// Commerce is the persistence boundary used by the HTTP API. The production
+// implementation is backed by PostgreSQL; Store remains available as a fast
+// in-memory implementation for domain unit tests.
+type Commerce interface {
+	Ready() error
+	Products() ([]Product, error)
+	CreateCart() (CartView, error)
+	Cart(id string) (CartView, error)
+	SetCartItem(cartID, productID string, quantity int) (CartView, error)
+	Checkout(cartID string, input CheckoutInput) (Order, error)
+}
+
+func (s *Store) Ready() error {
+	return nil
+}
+
 type cart struct {
 	id        string
 	items     map[string]int
@@ -123,16 +139,16 @@ func newWithClock(now func() time.Time) *Store {
 	}
 }
 
-func (s *Store) Products() []Product {
+func (s *Store) Products() ([]Product, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	products := make([]Product, len(s.products))
 	copy(products, s.products)
-	return products
+	return products, nil
 }
 
-func (s *Store) CreateCart() CartView {
+func (s *Store) CreateCart() (CartView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -146,7 +162,7 @@ func (s *Store) CreateCart() CartView {
 	c := &cart{id: id, items: make(map[string]int)}
 	s.touchCart(c)
 	s.carts[id] = c
-	return CartView{ID: id, Items: []CartLine{}}
+	return CartView{ID: id, Items: []CartLine{}}, nil
 }
 
 func (s *Store) Cart(id string) (CartView, error) {

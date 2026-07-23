@@ -17,7 +17,10 @@ var validCheckoutInput = store.CheckoutInput{
 
 func TestCatalogHasApprovedProducts(t *testing.T) {
 	s := store.New()
-	products := s.Products()
+	products, err := s.Products()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(products) != 20 {
 		t.Fatalf("len = %d, want 20", len(products))
 	}
@@ -31,10 +34,16 @@ func TestCatalogHasApprovedProducts(t *testing.T) {
 
 func TestProductsReturnsCopy(t *testing.T) {
 	s := store.New()
-	products := s.Products()
+	products, err := s.Products()
+	if err != nil {
+		t.Fatal(err)
+	}
 	products[0].Stock = 0
 
-	fresh := s.Products()
+	fresh, err := s.Products()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if fresh[0].Stock != 12 {
 		t.Fatalf("stored stock = %d, want 12", fresh[0].Stock)
 	}
@@ -42,7 +51,10 @@ func TestProductsReturnsCopy(t *testing.T) {
 
 func TestCartLifecycleUsesBackendPrices(t *testing.T) {
 	s := store.New()
-	cart := s.CreateCart()
+	cart, err := s.CreateCart()
+	if err != nil {
+		t.Fatal(err)
+	}
 	updated, err := s.SetCartItem(cart.ID, "apple-fuji", 2)
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +70,10 @@ func TestCartLifecycleUsesBackendPrices(t *testing.T) {
 
 func TestCartErrors(t *testing.T) {
 	s := store.New()
-	cart := s.CreateCart()
+	cart, err := s.CreateCart()
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name, cartID, productID string
 		quantity                int
@@ -82,7 +97,10 @@ func TestCartErrors(t *testing.T) {
 
 func TestCheckoutCreatesPaidOrderAndUpdatesCartAndStock(t *testing.T) {
 	s := store.New()
-	cart := s.CreateCart()
+	cart, err := s.CreateCart()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.SetCartItem(cart.ID, "strawberry", 2); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +131,11 @@ func TestCheckoutCreatesPaidOrderAndUpdatesCartAndStock(t *testing.T) {
 	if len(freshCart.Items) != 0 || freshCart.TotalCents != 0 {
 		t.Fatalf("cart after checkout = %#v", freshCart)
 	}
-	for _, product := range s.Products() {
+	products, err := s.Products()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, product := range products {
 		if product.ID == "strawberry" && product.Stock != 4 {
 			t.Fatalf("strawberry stock = %d, want 4", product.Stock)
 		}
@@ -131,14 +153,17 @@ func TestCheckoutRejectsInvalidInputWithoutMutation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := store.New()
-			cart := s.CreateCart()
+			cart, err := s.CreateCart()
+			if err != nil {
+				t.Fatal(err)
+			}
 			if _, err := s.SetCartItem(cart.ID, "strawberry", 2); err != nil {
 				t.Fatal(err)
 			}
 			input := validCheckoutInput
 			tt.mutate(&input)
 
-			_, err := s.Checkout(cart.ID, input)
+			_, err = s.Checkout(cart.ID, input)
 			var domainErr *store.DomainError
 			if !errors.As(err, &domainErr) || domainErr.Code != "INVALID_CHECKOUT" {
 				t.Fatalf("error = %#v", err)
@@ -147,7 +172,11 @@ func TestCheckoutRejectsInvalidInputWithoutMutation(t *testing.T) {
 			if cartErr != nil || len(freshCart.Items) != 1 || freshCart.Items[0].Quantity != 2 {
 				t.Fatalf("cart/error after rejection = %#v/%v", freshCart, cartErr)
 			}
-			for _, product := range s.Products() {
+			products, err := s.Products()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, product := range products {
 				if product.ID == "strawberry" && product.Stock != 6 {
 					t.Fatalf("strawberry stock = %d, want 6", product.Stock)
 				}
@@ -158,9 +187,12 @@ func TestCheckoutRejectsInvalidInputWithoutMutation(t *testing.T) {
 
 func TestCheckoutRejectsEmptyCart(t *testing.T) {
 	s := store.New()
-	cart := s.CreateCart()
+	cart, err := s.CreateCart()
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	_, err := s.Checkout(cart.ID, validCheckoutInput)
+	_, err = s.Checkout(cart.ID, validCheckoutInput)
 	var domainErr *store.DomainError
 	if !errors.As(err, &domainErr) || domainErr.Code != "CART_EMPTY" {
 		t.Fatalf("error = %#v", err)
@@ -169,14 +201,20 @@ func TestCheckoutRejectsEmptyCart(t *testing.T) {
 
 func TestCheckoutInsufficientStockDoesNotPartiallyDeduct(t *testing.T) {
 	s := store.New()
-	staleCart := s.CreateCart()
+	staleCart, err := s.CreateCart()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.SetCartItem(staleCart.ID, "mango", 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SetCartItem(staleCart.ID, "cherry", 3); err != nil {
 		t.Fatal(err)
 	}
-	drainingCart := s.CreateCart()
+	drainingCart, err := s.CreateCart()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.SetCartItem(drainingCart.ID, "cherry", 3); err != nil {
 		t.Fatal(err)
 	}
@@ -184,13 +222,17 @@ func TestCheckoutInsufficientStockDoesNotPartiallyDeduct(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := s.Checkout(staleCart.ID, validCheckoutInput)
+	_, err = s.Checkout(staleCart.ID, validCheckoutInput)
 	var domainErr *store.DomainError
 	if !errors.As(err, &domainErr) || domainErr.Code != "INSUFFICIENT_STOCK" {
 		t.Fatalf("error = %#v", err)
 	}
 	stocks := make(map[string]int)
-	for _, product := range s.Products() {
+	products, err := s.Products()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, product := range products {
 		stocks[product.ID] = product.Stock
 	}
 	if stocks["mango"] != 12 || stocks["cherry"] != 0 {
@@ -208,8 +250,14 @@ func TestCheckoutInsufficientStockDoesNotPartiallyDeduct(t *testing.T) {
 
 func TestConcurrentCheckoutDoesNotOversell(t *testing.T) {
 	s := store.New()
-	first := s.CreateCart()
-	second := s.CreateCart()
+	first, err := s.CreateCart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.CreateCart()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, cartID := range []string{first.ID, second.ID} {
 		if _, err := s.SetCartItem(cartID, "cherry", 3); err != nil {
 			t.Fatal(err)
@@ -251,7 +299,11 @@ func TestConcurrentCheckoutDoesNotOversell(t *testing.T) {
 	if successes != 1 || insufficientStock != 1 {
 		t.Fatalf("successes = %d, insufficient stock = %d", successes, insufficientStock)
 	}
-	for _, product := range s.Products() {
+	products, err := s.Products()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, product := range products {
 		if product.ID == "cherry" && product.Stock != 0 {
 			t.Fatalf("cherry stock = %d, want 0", product.Stock)
 		}
