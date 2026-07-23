@@ -234,11 +234,130 @@ header::after {
 header h1 {
   position: relative;
   z-index: 1;
-  width: min(1480px, 100%);
-  margin: 0 auto;
+  margin: 0;
   font-size: clamp(2rem, 4vw, 3.7rem);
   line-height: .95;
   letter-spacing: -.055em;
+}
+
+.store-header-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  width: min(1480px, 100%);
+  margin: 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.account-panel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.account-trigger,
+.account-secondary {
+  position: relative;
+  z-index: 2;
+  white-space: nowrap;
+}
+
+.account-trigger {
+  background: var(--surface);
+}
+
+.account-secondary {
+  border-color: var(--ink);
+  background: transparent;
+  box-shadow: none;
+}
+
+.account-dialog-backdrop {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  overflow-y: auto;
+  padding: 24px;
+  place-items: center;
+  background: rgb(63 45 42 / 58%);
+}
+
+.account-dialog {
+  width: min(480px, 100%);
+  border: 3px solid var(--ink);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  background: var(--surface);
+  box-shadow: 0 24px 80px rgb(63 45 42 / 35%);
+}
+
+.account-dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.account-dialog-heading h2 {
+  margin-bottom: 0;
+}
+
+.account-close {
+  min-width: 44px;
+  padding: 6px;
+  font-size: 1.6rem;
+}
+
+.account-form,
+.password-fields {
+  display: grid;
+  gap: 16px;
+}
+
+.account-form {
+  margin-top: 22px;
+}
+
+.password-fields {
+  border-top: 2px dashed rgb(63 45 42 / 22%);
+  padding-top: 16px;
+}
+
+.password-fields legend {
+  margin-bottom: 12px;
+}
+
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.danger-button {
+  border-color: var(--danger);
+  background: #fff;
+  color: var(--danger);
+  box-shadow: none;
+}
+
+@media (max-width: 560px) {
+  .store-header-inner {
+    align-items: flex-start;
+  }
+
+  .account-panel {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .account-trigger,
+  .account-secondary {
+    min-height: 38px;
+    padding: 7px 12px;
+  }
 }
 
 header h1::before {

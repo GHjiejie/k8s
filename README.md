@@ -2,7 +2,7 @@
 
 This repository deploys a React fruit store and Go backend through Higress Gateway API on the local OrbStack Kubernetes cluster. The store offers 20 fruits and five filter dimensions: keyword, category, price range, in-stock availability, and price order.
 
-The backend is authoritative for the catalog, stock, carts, and orders. PostgreSQL stores all commerce state on a persistent volume; restarting the backend or PostgreSQL does not reset it. The browser persists only the opaque cart ID in `localStorage`; cart and order payloads are not persisted client-side. Checkout supports WeChat Pay, Alipay, and bank card, but all three payment flows are simulated and do not contact a payment provider.
+The backend is authoritative for users, sessions, the catalog, stock, carts, and orders. PostgreSQL stores all application state on a persistent volume; restarting the backend or PostgreSQL does not reset it. The browser persists only opaque cart and session tokens in `localStorage`; user passwords are stored as bcrypt hashes and session tokens are stored as SHA-256 hashes. Checkout supports WeChat Pay, Alipay, and bank card, but all three payment flows are simulated and do not contact a payment provider.
 
 ## Prerequisites
 
@@ -21,6 +21,23 @@ make lint
 ```
 
 Application images remain local as `dashboard-ui:dev` and `backend-service:dev`.
+
+The user API contract is defined in `backend-service/proto/user/v1/user.proto`. After changing it, regenerate the Go gRPC server and HTTP gateway bindings with:
+
+```bash
+cd backend-service
+make generate
+```
+
+The backend serves gRPC internally on `127.0.0.1:9091` and exposes its JSON/HTTP gateway together with the existing API on port `9090`. The React frontend uses Axios for these requests. Available user routes are:
+
+- `POST /api/users/register`
+- `POST /api/users/login`
+- `GET /api/users/me`
+- `PATCH /api/users/me`
+- `DELETE /api/users/me`
+
+The three `/me` routes require `Authorization: Bearer <session-token>`.
 
 ## Install cluster prerequisites
 
@@ -74,9 +91,10 @@ Open Higress Console at http://localhost:8081.
 Test once at desktop width and once at a viewport no wider than 560px:
 
 1. Filter the catalog, add an in-stock fruit, and change its cart quantity.
-2. Open checkout, enter the recipient, 11-digit mobile number, and address, select a simulated payment method, and confirm payment.
-3. Confirm the success dialog contains the order number, time, line items, total, payment method, and delivery details; then continue shopping.
-4. Confirm the cart is empty and the purchased fruit has lower stock. Also inspect the sold-out and low-stock states.
+2. Register an account, log out, log back in, and update the nickname or password.
+3. Open checkout, enter the recipient, 11-digit mobile number, and address, select a simulated payment method, and confirm payment.
+4. Confirm the success dialog contains the order number, time, line items, total, payment method, and delivery details; then continue shopping.
+5. Confirm the cart is empty and the purchased fruit has lower stock. Also inspect the sold-out and low-stock states.
 
 Desktop uses three columns for filters, products, and cart. Mobile uses a bottom cart drawer. At both sizes, confirm dialogs work from the keyboard, focus returns to the control that opened them, the page has no horizontal overflow, the browser console/network log has no errors, and no external image requests are made.
 

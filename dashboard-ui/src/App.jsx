@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { checkoutCart, createCart, loadCart, loadProducts, setCartItem } from './api.js'
 import { DEFAULT_FILTERS, applyProductFilters, validatePriceRange } from './catalog.js'
 import CartPanel from './components/CartPanel.jsx'
+import AccountPanel from './components/AccountPanel.jsx'
 import CheckoutDialog from './components/CheckoutDialog.jsx'
 import OrderSuccessDialog from './components/OrderSuccessDialog.jsx'
 import ProductFilters from './components/ProductFilters.jsx'
@@ -233,7 +234,10 @@ export default function App() {
   return (
     <>
       <header>
-        <h1>鲜果小铺</h1>
+        <div className="store-header-inner">
+          <h1>鲜果小铺</h1>
+          <AccountPanel />
+        </div>
       </header>
 
       {loadStatus === 'loading' && <p>正在准备今日鲜果…</p>}

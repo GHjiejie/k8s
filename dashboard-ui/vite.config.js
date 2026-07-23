@@ -6,7 +6,8 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': {
-        target: 'http://localhost:9090',
+        // target: 'http://localhost:9090',
+        target:'http://192.168.194.200',
         changeOrigin: true,
       },
     },

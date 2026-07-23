@@ -1,3 +1,7 @@
+import axios from 'axios'
+
+export const SESSION_STORAGE_KEY = 'fruit-store-session-token'
+
 export class APIError extends Error {
   constructor(message, { code = 'INTERNAL_ERROR', status = 0, details } = {}) {
     super(message)
@@ -8,40 +12,64 @@ export class APIError extends Error {
   }
 }
 
-async function request(path, { signal, cartId, ...options } = {}) {
-  const headers = { ...options.headers }
-  if (cartId) headers['X-Cart-ID'] = cartId
-  if (options.body) headers['Content-Type'] = 'application/json'
+export const apiClient = axios.create({
+  timeout: 10_000,
+})
 
-  let response
+apiClient.interceptors.request.use((config) => {
+  let token = ''
   try {
-    response = await fetch(path, { ...options, headers, signal })
-  } catch (error) {
-    if (error.name === 'AbortError') throw error
-    throw new APIError('无法连接商店服务，请稍后重试')
+    token = localStorage.getItem(SESSION_STORAGE_KEY)
+  } catch {
+    // Storage can be unavailable in privacy-restricted browser contexts.
   }
+  if (token) config.headers.Authorization = `Bearer ${token}`
+  return config
+})
 
-  const body = await response.json().catch(() => ({}))
-  if (!response.ok) {
+apiClient.interceptors.response.use(
+  (response) => response.data,
+  (error) => {
+    if (error.name === 'AbortError') throw error
+    if (axios.isCancel(error) || error.code === 'ERR_CANCELED') {
+      throw new DOMException('The operation was aborted', 'AbortError')
+    }
+
+    const response = error.response
+    if (!response) {
+      throw new APIError('无法连接商店服务，请稍后重试')
+    }
+    const body = response.data || {}
     throw new APIError(body.message || '请求失败，请稍后重试', {
       code: body.code,
       status: response.status,
       details: body.details,
     })
-  }
-  return body
-}
+  },
+)
 
-export const loadProducts = (signal) => request('/api/products', { signal })
-export const createCart = () => request('/api/carts', { method: 'POST' })
-export const loadCart = (cartId) => request('/api/cart', { cartId })
-export const setCartItem = (cartId, productId, quantity) => request(`/api/cart/items/${encodeURIComponent(productId)}`, {
-  method: 'PUT',
-  cartId,
-  body: JSON.stringify({ quantity }),
+export const saveSessionToken = (token) => localStorage.setItem(SESSION_STORAGE_KEY, token)
+export const clearSessionToken = () => localStorage.removeItem(SESSION_STORAGE_KEY)
+export const hasSessionToken = () => Boolean(localStorage.getItem(SESSION_STORAGE_KEY))
+
+export const loadProducts = (signal) => apiClient.get('/api/products', { signal })
+export const createCart = () => apiClient.post('/api/carts')
+export const loadCart = (cartId) => apiClient.get('/api/cart', {
+  headers: { 'X-Cart-ID': cartId },
 })
-export const checkoutCart = (cartId, checkout) => request('/api/cart/checkout', {
-  method: 'POST',
-  cartId,
-  body: JSON.stringify(checkout),
-})
+export const setCartItem = (cartId, productId, quantity) => apiClient.put(
+  `/api/cart/items/${encodeURIComponent(productId)}`,
+  { quantity },
+  { headers: { 'X-Cart-ID': cartId } },
+)
+export const checkoutCart = (cartId, checkout) => apiClient.post(
+  '/api/cart/checkout',
+  checkout,
+  { headers: { 'X-Cart-ID': cartId } },
+)
+
+export const registerUser = (registration) => apiClient.post('/api/users/register', registration)
+export const loginUser = (credentials) => apiClient.post('/api/users/login', credentials)
+export const loadCurrentUser = () => apiClient.get('/api/users/me')
+export const updateCurrentUser = (changes) => apiClient.patch('/api/users/me', changes)
+export const deleteCurrentUser = () => apiClient.delete('/api/users/me')
