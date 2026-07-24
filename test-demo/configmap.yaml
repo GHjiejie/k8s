@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-config
+data:
+  CONFIG_MAP_NAME: nginx-config-map
+  AUTHOR: jie
+
+  nginx.conf: |
+    events {
+      worker_connections 1024;
+    }
+    http {
+      server {
+        listen 80;
+        location / {
+          return 200 "Hello, World!";
+          add_header Content-Type text/plain;
+        }
+      }
+    }
+
+  jie-nginx.conf: |
+    events {
+      worker_connections 1024;
+    }
+    http {
+      server {
+        listen 80;
+        location / {
+          return 200 "你好，这是jie-nginx.conf";
+          add_header Content-Type text/plain;
+        }
+      }
+    }
