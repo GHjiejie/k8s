@@ -58,6 +58,10 @@ spec:
                 configMapKeyRef:
                   name: nginx-config
                   key: CONFIG_MAP_NAME
+          envFrom:
+            - configMapRef:
+                name: nginx-config2-test
+
           volumeMounts:
             - name: nginx-config
               mountPath: /etc/nginx/nginx.conf
