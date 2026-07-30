@@ -60,14 +60,21 @@ spec:
                   key: CONFIG_MAP_NAME
           envFrom:
             - configMapRef:
-                name: nginx-config2-test
+                name: nginx-config2-test  
 
           volumeMounts:
-            - name: nginx-config
+            
+            - name: nginx-config2
               mountPath: /etc/nginx/nginx.conf
-              subPath: jie-nginx.conf
+              subPath: jie-nginx.conf 
+            - name: nginx-config
+              mountPath: /zhengjie/zhengjie.txt
+              subPath: zhengjie.txt
 
       volumes:
         - name: nginx-config
           configMap:
             name: nginx-config
+        - name: nginx-config2
+          configMap:
+            name: nginx-config2-test

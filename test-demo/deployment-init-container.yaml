@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-deployment-container
+  labels:
+    app: jie-nginx
+spec:
+  replicas: 2
+
+  selector:
+    matchLabels:
+      app: nginx
+
+  template:
+    metadata:
+      labels:
+        app: nginx
+        version: v10086
+    spec:
+      initContainers:
+        - name: init-container
+          image: backend-demo:0.2   
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              ./main &
+              backend_pid=$!
+              until wget -q --spider http://127.0.0.1:8080/test1; do sleep 1; done
+              kill "$backend_pid"
+        - name: init-container2-file-exist
+          image: backend-demo2:v0.1
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              TARGET_FILE="/app/test.txt"
+              if [ -f "$TARGET_FILE" ]; then
+                echo "File exists"
+                # 输出文件的内容
+                echo "File content:"
+                cat "$TARGET_FILE"
+              else
+                echo "File does not exist"
+                exit 1
+              fi
+
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+
+      
