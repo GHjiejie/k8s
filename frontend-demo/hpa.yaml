@@ -16,3 +16,19 @@ spec:
         target:
           type: Utilization
           averageUtilization: 50
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 60 # 缩容观察窗口缩到 1 分钟（默认 300s）
+      policies:
+        - type: Pods
+          value: 2 # 每次最多缩 2 个，更平滑
+          periodSeconds: 30
+    scaleUp:
+      stabilizationWindowSeconds: 0 # 扩容不等待，立即响应（默认值）
+      policies:
+        - type: Pods
+          value: 4 # 每次最多扩 4 个
+          periodSeconds: 15
+        - type: Percent
+          value: 100 # 或每次最多翻倍，取两者较大值
+          periodSeconds: 15

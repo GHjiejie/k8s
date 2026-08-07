@@ -43,7 +43,7 @@ TLS 校验 metrics-server 无法连接 kubelet）。
 | ConfigMap | `nginx-deployment.yaml` | 存放 index.html |
 | Deployment | `nginx-deployment.yaml` | `replicas: 1`；initContainer 用 `dd` 生成 1MB 测试文件 `big.bin` 到 emptyDir；resources: `requests: cpu 10m / mem 16Mi`，`limits: cpu 25m / mem 32Mi` |
 | Service | `nginx-deployment.yaml` | ClusterIP `192.168.194.151`，压测入口 |
-| HPA | `hpa.yaml` | `minReplicas: 1, maxReplicas: 10`，CPU 平均利用率目标 50% |
+| HPA | `hpa.yaml` | `minReplicas: 1, maxReplicas: 10`，CPU 平均利用率目标 50%，含自定义 `behavior` 扩缩容策略 |
 | 压测脚本 | `load_test.py` | Python 多线程压测（仅标准库），从本机直连 ClusterIP |
 
 ### 关键设计点
@@ -103,6 +103,96 @@ TLS 校验 metrics-server 无法连接 kubelet）。
 
 HPA 表现出典型的控制收敛行为：利用率围绕 50% 目标线小幅波动，
 副本数保持稳定，不会频繁抖动。
+
+### 第二轮：1000 并发过载测试（resources 调小后）
+
+将 resources 调小为 `requests: 10m / limits: 25m` 后，用 `-c 1000` 压测：
+
+| 现象 | 数据 |
+|---|---|
+| HPA 灵敏度 | CPU 瞬间冲到 **250%/50%**，秒级扩容 **1 → 10（打满上限）** |
+| 客户端过载 | 前 50 秒完成请求数为 0（1000 线程全部卡在连接队列） |
+| 错误率 | 超时错误累计 62,000+，成功请求仅 ~2,500，**错误率约 96%** |
+| 吞吐反降 | 212MB/s，远低于 200 并发时的 450MB/s |
+
+**结论：并发不是越高越好。** 单 Pod CPU 极小（25m）时，accept 队列被瞬间
+塞满，连接排队超时，客户端先崩溃。本实验的并发甜蜜点在 **200~400**。
+想测试更高负载，应让 HPA 先把副本扩起来分担流量，而不是一口气堆高并发。
+
+### 缩容观察
+
+- 压测停止后 CPU 跌至 0%，但副本数不会立刻下降
+- 默认缩容稳定窗口 **300s**：HPA 取过去 5 分钟内推荐值的最大值，
+  必须连续 5 分钟推荐值都低于当前副本数才会缩容（防止流量抖动导致副本震荡）
+- 实测缩容过程：10 → 2 → 1，窗口一过缩容很快（默认每 15s 最多缩 100%）
+
+### HPA behavior 自定义策略
+
+`hpa.yaml` 中已配置（实验后期调优）：
+
+```yaml
+behavior:
+  scaleDown:
+    stabilizationWindowSeconds: 60   # 缩容观察窗口: 300s → 60s
+    policies:
+      - type: Pods
+        value: 2                     # 每次最多缩 2 个，更平滑
+        periodSeconds: 30
+  scaleUp:
+    stabilizationWindowSeconds: 0    # 扩容立即响应（默认值）
+    policies:
+      - type: Pods
+        value: 4                     # 每次最多扩 4 个
+        periodSeconds: 15
+      - type: Percent
+        value: 100                   # 或每次最多翻倍，取两者较大值
+        periodSeconds: 15
+```
+
+设计原则：**扩容激进、缩容保守**——快速应对流量突增，缓慢释放资源防止抖动。
+
+### 第三轮：behavior 策略验证（200 并发，25m limit）
+
+配置自定义 `behavior` 后再次压测（`-c 200 -t 180`），验证扩缩容节奏：
+
+**HPA 时间线：**
+
+```
+扩容: cpu 0% → 250% → 230% → 100% → 42% ...
+      副本 1 → 5 → 10（每 15s 最多 +4 或翻倍取大者，30 秒内打满上限）
+稳态: cpu 在 42%~83% 间围绕 50% 目标波动收敛
+缩容: 压测停止约 1 分钟后开始，10 → 8 → 6 → 4 → 2 → 1
+      （每次恰好缩 2 个，与 scaleDown 策略 value: 2 / 30s 精确吻合）
+```
+
+**压测数据：**
+
+| 指标 | 数值 |
+|---|---|
+| 成功 / 失败 | 34,453 / 875（错误率 ~2.5%） |
+| 平均 RPS | 184 |
+| 冷启动现象 | 前 10 秒完成请求为 0，初始延迟 7403ms；875 次失败几乎全部集中在扩容完成前的窗口 |
+
+### 三轮实验对比
+
+| | 第一轮（100m limit） | 第二轮（25m limit） | 第三轮（25m + behavior） |
+|---|---|---|---|
+| 压测方式 | 200 并发 | 1000 并发 | 200 并发 |
+| 扩容灵敏度 | 刚好触发 | 瞬间 250%，直冲上限 | 同左 |
+| 扩容速度 | 1 → 2 | 1 → 10 | 1 → 5 → 10 |
+| 缩容 | 等 5 分钟，一步到位 | 等 5 分钟，10 → 2 → 1 | 等 1 分钟，每次 2 个平滑缩 |
+| 错误率 | 0% | ~96%（客户端过载） | ~2.5%（集中在冷启动窗口） |
+| 平均 RPS | 416 | ~150（有效吞吐极低） | 184（CPU 总预算变小的天花板） |
+
+### 核心工程启示
+
+**HPA 扩容再快也有秒级延迟。** 第三轮中，扩容完成前的冷启动窗口内
+875 次请求失败、延迟高达 7.4s。生产环境应对流量洪峰，仅靠 HPA 不够，
+通常需要组合手段：
+
+- 提高 `minReplicas`（预热副本，牺牲资源换冗余）
+- 网关层限流/排队（如 higress、nginx ingress 的 rate limiting）
+- 基于流量指标（QPS）而非 CPU 的 HPA（自定义指标 + Prometheus Adapter）
 
 ## 七、可调参数
 
