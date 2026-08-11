@@ -1,0 +1,30 @@
+# VPA 垂直扩缩容控制器
+# updateMode 说明：
+#   Off      —— 只计算并暴露推荐值，不动 Pod（实验第一阶段，安全观察）
+#   Recreate —— Updater 驱逐 requests 与推荐不符的 Pod，重建时由
+#               admission webhook 注入推荐值（实验第二阶段，有短暂停机）
+#   Initial  —— 只在 Pod 创建时注入推荐值，运行中不更新
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: postgres-vpa
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: postgres-vpa
+  updatePolicy:
+    updateMode: "Off" # 第一阶段只推荐；观察满意后 patch 成 "Recreate"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: postgresql
+        # 推荐值边界：防止推荐过低起不来 / 过高撑爆节点
+        minAllowed:
+          cpu: 50m
+          memory: 64Mi
+        maxAllowed:
+          cpu: "1"
+          memory: 2Gi
+        # 只改 requests，不联动 limits（本实验 Pod 未设 limits，
+        # 显式声明意图；若设了 limits 又不想被按比例缩放，用 RequestsOnly）
+        controlledValues: RequestsOnly
