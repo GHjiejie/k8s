@@ -1,0 +1,194 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Code2, Menu, X } from 'lucide-react'
+import ManifestEditor from './components/ManifestEditor.jsx'
+import Sidebar from './components/Sidebar.jsx'
+import { createLifecycleSteps, manifest } from './lifecycle.js'
+import { parsePodManifest } from './manifest.js'
+import { usePodSimulation } from './hooks/usePodSimulation.js'
+import EventsView from './views/EventsView.jsx'
+import HistoryView from './views/HistoryView.jsx'
+import LabView from './views/LabView.jsx'
+import { ConceptsView, DiagnosisView } from './views/LearningViews.jsx'
+
+const MANIFEST_KEY = 'podscope-manifest-v1'
+const HISTORY_KEY = 'podscope-run-history-v1'
+
+function getStorage() {
+  try {
+    return typeof globalThis.localStorage?.getItem === 'function' ? globalThis.localStorage : null
+  } catch {
+    return null
+  }
+}
+
+const pageMeta = {
+  lab: ['交互实验 · POD-001', 'Pod 创建生命周期', '从一份 YAML 到一个可接收流量的容器，观察每个组件如何协作。'],
+  manifest: ['配置输入', 'Pod 清单编辑器', '使用真实 YAML 解析与结构校验，为生命周期模拟提供输入。'],
+  events: ['可观测性', '事件观察器', '过滤、搜索并复制本次模拟产生的 Kubernetes Events。'],
+  history: ['本地记录', '运行记录', '比较成功流程与不同故障场景的运行结果。'],
+  concepts: ['学习中心', 'Pod 核心概念', '串联期望状态、Phase、容器状态、Conditions 与探针。'],
+  diagnosis: ['排障手册', 'Pod 故障诊断', '从症状出发，找到第一观察点、常见原因与调试命令。'],
+}
+
+function readStoredManifest() {
+  const saved = getStorage()?.getItem(MANIFEST_KEY)
+  return saved && parsePodManifest(saved).valid ? saved : manifest
+}
+
+function readHistory() {
+  try {
+    const value = JSON.parse(getStorage()?.getItem(HISTORY_KEY) || '[]')
+    return Array.isArray(value) ? value : []
+  } catch {
+    return []
+  }
+}
+
+function downloadText(value, filename, type) {
+  const url = URL.createObjectURL(new Blob([value], { type }))
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
+export default function App() {
+  const [view, setView] = useState('lab')
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [yamlOpen, setYamlOpen] = useState(false)
+  const [activeYaml, setActiveYaml] = useState(readStoredManifest)
+  const [yamlDraft, setYamlDraft] = useState(readStoredManifest)
+  const [failure, setFailure] = useState('none')
+  const [speed, setSpeed] = useState(1100)
+  const [history, setHistory] = useState(readHistory)
+  const [clearConfirm, setClearConfirm] = useState(false)
+  const [toast, setToast] = useState('')
+
+  const activeValidation = useMemo(() => parsePodManifest(activeYaml), [activeYaml])
+  const draftValidation = useMemo(() => parsePodManifest(yamlDraft), [yamlDraft])
+  const pod = activeValidation.pod
+  const steps = useMemo(() => createLifecycleSteps(pod), [pod])
+
+  const saveRun = useCallback((record) => {
+    setHistory((current) => {
+      const next = [record, ...current].slice(0, 20)
+      getStorage()?.setItem(HISTORY_KEY, JSON.stringify(next))
+      return next
+    })
+  }, [])
+
+  const simulation = usePodSimulation({ steps, failure, speed, pod, onFinish: saveRun })
+
+  useEffect(() => {
+    if (!toast) return undefined
+    const timer = window.setTimeout(() => setToast(''), 2200)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  useEffect(() => {
+    if (!yamlOpen) return undefined
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setYamlOpen(false)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [yamlOpen])
+
+  const navigate = (nextView) => {
+    setView(nextView)
+    setSidebarOpen(false)
+    setClearConfirm(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const copyText = async (value, successMessage) => {
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(value)
+      else {
+        const field = document.createElement('textarea')
+        field.value = value
+        document.body.appendChild(field)
+        field.select()
+        document.execCommand('copy')
+        field.remove()
+      }
+      setToast(successMessage)
+    } catch {
+      setToast('复制失败，请手动选择文本')
+    }
+  }
+
+  const applyManifest = () => {
+    if (!draftValidation.valid) return
+    setActiveYaml(yamlDraft)
+    getStorage()?.setItem(MANIFEST_KEY, yamlDraft)
+    simulation.reset()
+    setYamlOpen(false)
+    navigate('lab')
+    setToast(`已应用 ${draftValidation.pod.resource}`)
+  }
+
+  const resetManifest = () => {
+    setYamlDraft(manifest)
+    setToast('已恢复示例清单，点击“应用到实验室”后生效')
+  }
+
+  const commands = useMemo(() => [
+    { command: `kubectl get pod ${pod.name} -n ${pod.namespace} -w`, help: '持续观察 Pod 状态' },
+    { command: `kubectl describe pod ${pod.name} -n ${pod.namespace}`, help: '查看 Conditions 与 Events' },
+    { command: `kubectl get events -n ${pod.namespace} --sort-by=.lastTimestamp`, help: '按时间查看命名空间事件' },
+    { command: `kubectl logs ${pod.name} -n ${pod.namespace} -c ${pod.primaryContainer} --previous`, help: '读取上一次崩溃的容器日志' },
+  ], [pod])
+
+  const replay = (record) => {
+    setFailure(record.failure || 'none')
+    simulation.reset()
+    navigate('lab')
+    setToast(`已载入 ${record.outcome === 'complete' ? '正常' : record.failure} 场景`)
+  }
+
+  const clearHistory = () => {
+    setHistory([])
+    getStorage()?.removeItem(HISTORY_KEY)
+    setClearConfirm(false)
+    setToast('运行记录已清空')
+  }
+
+  const [eyebrow, title, subtitle] = pageMeta[view]
+
+  return (
+    <div className="app-shell">
+      <Sidebar view={view} onNavigate={navigate} open={sidebarOpen} onClose={() => setSidebarOpen(false)} historyCount={history.length} />
+      <main className="workspace">
+        <header className="topbar">
+          <div className="title-wrap">
+            <button className="mobile-menu" type="button" onClick={() => setSidebarOpen(true)} aria-label="打开导航"><Menu size={20} /></button>
+            <div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{subtitle}</p></div>
+          </div>
+          <button className="yaml-trigger" type="button" onClick={() => setYamlOpen(true)}><Code2 size={17} />查看 Pod YAML</button>
+        </header>
+
+        {view === 'lab' && <LabView simulation={simulation} steps={steps} pod={pod} failure={failure} setFailure={setFailure} speed={speed} setSpeed={setSpeed} onCopy={copyText} onOpenManifest={() => setYamlOpen(true)} />}
+        {view === 'manifest' && <ManifestEditor value={yamlDraft} onChange={setYamlDraft} validation={draftValidation} onApply={applyManifest} onReset={resetManifest} onDownload={() => downloadText(yamlDraft, `${draftValidation.pod?.name || 'pod'}.yaml`, 'application/yaml')} />}
+        {view === 'events' && <EventsView events={simulation.events} commands={commands} onCopy={copyText} onGoLab={() => navigate('lab')} />}
+        {view === 'history' && <HistoryView history={history} onReplay={replay} onClear={clearHistory} clearConfirm={clearConfirm} setClearConfirm={setClearConfirm} />}
+        {view === 'concepts' && <ConceptsView />}
+        {view === 'diagnosis' && <DiagnosisView onCopy={copyText} />}
+      </main>
+
+      {yamlOpen && (
+        <div className="drawer-layer" role="presentation">
+          <button className="drawer-scrim" type="button" aria-label="关闭 YAML 编辑器" onClick={() => setYamlOpen(false)} />
+          <aside className="yaml-drawer" role="dialog" aria-modal="true" aria-labelledby="yaml-title">
+            <div className="drawer-head"><div><span className="section-kicker">POD MANIFEST</span><h2 id="yaml-title">创建清单</h2></div><button className="icon-button" type="button" onClick={() => setYamlOpen(false)} aria-label="关闭"><X size={19} /></button></div>
+            <p>修改清单不会连接真实集群；校验通过并应用后，它会驱动本次生命周期模拟。</p>
+            <ManifestEditor compact value={yamlDraft} onChange={setYamlDraft} validation={draftValidation} onApply={applyManifest} onReset={resetManifest} onDownload={() => {}} />
+          </aside>
+        </div>
+      )}
+
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </div>
+  )
+}
