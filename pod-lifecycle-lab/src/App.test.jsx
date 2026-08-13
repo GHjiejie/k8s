@@ -6,6 +6,7 @@ import App from './App.jsx'
 describe('Pod lifecycle lab', () => {
   beforeEach(() => {
     vi.stubGlobal('scrollTo', vi.fn())
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
   })
 
   it('renders the lifecycle steps and opens the manifest drawer', () => {

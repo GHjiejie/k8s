@@ -9,7 +9,7 @@ describe('parsePodManifest', () => {
     expect(result.pod).toMatchObject({
       name: 'pod-scope',
       namespace: 'default',
-      image: 'nginx:1.27',
+      image: 'nginx:1.27-alpine',
       port: 80,
       cpu: '100m',
     })

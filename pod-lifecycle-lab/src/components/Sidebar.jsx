@@ -9,7 +9,9 @@ const items = [
   { id: 'diagnosis', label: '故障诊断', icon: Gauge },
 ]
 
-export default function Sidebar({ view, onNavigate, open, onClose, historyCount }) {
+export default function Sidebar({ view, onNavigate, open, onClose, historyCount, mode, cluster }) {
+  const realMode = mode === 'cluster'
+  const connected = cluster?.status === 'connected'
   return (
     <>
       <aside className={`sidebar ${open ? 'open' : ''}`}>
@@ -36,10 +38,10 @@ export default function Sidebar({ view, onNavigate, open, onClose, historyCount 
         </nav>
 
         <div className="cluster-card">
-          <div className="cluster-heading"><span><span className="status-dot healthy" />模拟环境</span><span>就绪</span></div>
-          <strong>podscope-local</strong>
-          <small>安全模式 · 不连接真实集群</small>
-          <div className="cluster-meta"><span>3 Nodes</span><span>v1.31.2</span></div>
+          <div className="cluster-heading"><span><span className={`status-dot ${realMode ? connected ? 'healthy' : cluster?.status === 'error' ? 'error' : 'pending' : 'healthy'}`} />{realMode ? '真实集群' : '模拟环境'}</span><span>{realMode ? connected ? '已连接' : cluster?.status === 'error' ? '异常' : '连接中' : '就绪'}</span></div>
+          <strong>{realMode ? cluster?.info?.context || '当前 kubeconfig' : 'podscope-local'}</strong>
+          <small>{realMode ? 'Pod 状态与 Events 来自 API' : '安全模式 · 不连接真实集群'}</small>
+          <div className="cluster-meta"><span>{realMode ? 'Live API' : '3 Nodes'}</span><span>{realMode ? cluster?.info?.serverVersion || '—' : 'v1.31.2'}</span></div>
         </div>
 
         <div className="profile" aria-label="当前实验配置">

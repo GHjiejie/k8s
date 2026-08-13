@@ -54,7 +54,7 @@ export default function ManifestEditor({ value, onChange, validation, onApply, o
           )}
           <button className="primary-button apply-manifest" type="button" disabled={!validation.valid} onClick={onApply}>
             {compact ? <Play size={16} fill="currentColor" /> : <Save size={16} />}
-            {compact ? '应用并模拟' : '应用到实验室'}
+            应用到实验室
           </button>
         </aside>
       </div>

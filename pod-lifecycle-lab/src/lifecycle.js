@@ -292,7 +292,7 @@ metadata:
 spec:
   containers:
     - name: web
-      image: nginx:1.27
+      image: nginx:1.27-alpine
       ports:
         - containerPort: 80
       resources:
