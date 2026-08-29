@@ -7,7 +7,7 @@ The backend is authoritative for users, sessions, the catalog, stock, carts, and
 ## Prerequisites
 
 - OrbStack Kubernetes is enabled and `kubectl config current-context` prints `orbstack`.
-- Docker, kubectl, Helm 4, curl, Node.js 22.12+, npm, and Go 1.24+ are installed.
+- Docker, kubectl, Helm 4, curl, Node.js 22.12+, npm, and Go 1.26+ are installed.
 - Local ports 8080 and 8081 are available for the two port-forwards.
 - Kubernetes node ports 80 and 443 are available. Higress `global.local=true` binds the gateway Pod to these ports with `hostPort`.
 - Internet access is available for npm packages, container base images, Gateway API CRDs, and the official Higress chart/images.
@@ -21,6 +21,43 @@ make lint
 ```
 
 Application images remain local as `dashboard-ui:dev` and `backend-service:dev`.
+
+## CloudApp custom resource
+
+The repository also contains a Go-based Kubernetes operator under `cloudapp-operator`. It adds the namespaced `CloudApp` API and reconciles each instance into a Deployment, Service, and optional Gateway API HTTPRoute.
+
+Build and test it through the root Makefile:
+
+```bash
+make operator-test
+make operator-test-envtest
+```
+
+For local controller development against the current OrbStack context:
+
+```bash
+make operator-install
+make operator-run
+```
+
+In another terminal, create the sample and use native Kubernetes commands:
+
+```bash
+kubectl apply -f cloudapp-operator/config/samples/platform_v1alpha1_cloudapp.yaml
+kubectl get cloudapps
+kubectl scale cloudapp hello --replicas=3
+kubectl wait --for=condition=Ready cloudapp/hello --timeout=120s
+```
+
+For an in-cluster controller and the full drift, scale, route, and garbage-collection test:
+
+```bash
+make -C cloudapp-operator docker-build IMG=cloudapp-operator:dev
+make operator-deploy
+make operator-e2e
+```
+
+See `cloudapp-operator/README.md` for API and packaging details. The operator does not install or remove the repository's shared Gateway API CRDs.
 
 The user API contract is defined in `backend-service/proto/user/v1/user.proto`. After changing it, regenerate the Go gRPC server and HTTP gateway bindings with:
 

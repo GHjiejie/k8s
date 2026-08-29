@@ -1,0 +1,8 @@
+.git
+.gitignore
+bin
+cover.out
+config
+test
+charts
+*.md

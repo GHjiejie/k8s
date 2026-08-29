@@ -1,0 +1,27 @@
+apiVersion: platform.example.com/v1alpha1
+kind: CloudApp
+metadata:
+  name: hello
+  namespace: default
+spec:
+  image: nginx:1.27-alpine
+  replicas: 2
+  containerPort: 80
+  imagePullPolicy: IfNotPresent
+  service:
+    port: 80
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+  route:
+    enabled: true
+    hostname: hello.localhost
+    pathPrefix: /
+    gatewayRef:
+      name: higress-demo
+      namespace: higress-system
+      sectionName: http

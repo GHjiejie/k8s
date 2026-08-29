@@ -1,14 +1,16 @@
 SHELL := /bin/bash
 
-.PHONY: build test lint install-gateway-api install-higress deploy verify reset-store-for-store-smoke port-forward console-forward uninstall uninstall-gateway-api
+.PHONY: build test lint install-gateway-api install-higress deploy verify reset-store-for-store-smoke port-forward console-forward uninstall uninstall-gateway-api operator-test operator-test-envtest operator-install operator-run operator-deploy operator-e2e operator-undeploy operator-uninstall
 
 build:
 	$(MAKE) -C backend-service build
 	$(MAKE) -C dashboard-ui build
+	$(MAKE) -C cloudapp-operator build
 
 test:
 	$(MAKE) -C backend-service test
 	$(MAKE) -C dashboard-ui test
+	$(MAKE) -C cloudapp-operator test
 	bash tests/makefile-contracts.sh
 	bash tests/gatewayclass-cleanup.sh
 
@@ -17,6 +19,7 @@ lint:
 	$(MAKE) -C dashboard-ui lint
 	$(MAKE) -C postgresql lint
 	$(MAKE) -C higress lint
+	$(MAKE) -C cloudapp-operator lint
 
 install-gateway-api:
 	$(MAKE) -C higress install-gateway-api
@@ -64,3 +67,27 @@ uninstall:
 
 uninstall-gateway-api:
 	$(MAKE) -C higress uninstall-gateway-api
+
+operator-test:
+	$(MAKE) -C cloudapp-operator test
+
+operator-test-envtest:
+	$(MAKE) -C cloudapp-operator test-envtest
+
+operator-install:
+	$(MAKE) -C cloudapp-operator install
+
+operator-run:
+	$(MAKE) -C cloudapp-operator run
+
+operator-deploy:
+	$(MAKE) -C cloudapp-operator deploy IMG=cloudapp-operator:dev
+
+operator-e2e:
+	$(MAKE) -C cloudapp-operator e2e
+
+operator-undeploy:
+	$(MAKE) -C cloudapp-operator undeploy
+
+operator-uninstall:
+	$(MAKE) -C cloudapp-operator uninstall

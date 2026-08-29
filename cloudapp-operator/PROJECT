@@ -1,0 +1,16 @@
+domain: example.com
+layout:
+- go.kubebuilder.io/v4
+projectName: cloudapp-operator
+repo: example.com/local-higress/cloudapp-operator
+resources:
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: example.com
+  group: platform
+  kind: CloudApp
+  path: example.com/local-higress/cloudapp-operator/api/v1alpha1
+  version: v1alpha1
+version: "3"

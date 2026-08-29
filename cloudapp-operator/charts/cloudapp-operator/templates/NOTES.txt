@@ -1,0 +1,8 @@
+CloudApp Operator is installed.
+
+Create a sample CloudApp with:
+  kubectl apply -f config/samples/platform_v1alpha1_cloudapp.yaml
+
+Inspect resources with:
+  kubectl get cloudapps
+  kubectl describe cloudapp hello
